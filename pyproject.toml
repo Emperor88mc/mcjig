@@ -1,0 +1,67 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mcjig"
+version = "0.1.0"
+description = "A jig for Minecraft servers: provision, boot, and test a real server from any CI, in any language."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+authors = [{ name = "emperor88mc" }]
+keywords = ["minecraft", "testing", "integration-testing", "ci", "paper", "server"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development :: Testing",
+  "Topic :: Games/Entertainment :: Simulation",
+]
+dependencies = []
+
+[project.optional-dependencies]
+pytest = ["pytest>=7.0"]
+dev = ["pytest>=7.0", "pytest-cov>=4.0", "ruff>=0.6"]
+
+[project.scripts]
+mcjig = "mcjig.cli:main"
+
+[project.entry-points.pytest11]
+mcjig = "mcjig.pytest_plugin"
+
+[project.urls]
+Homepage = "https://github.com/emperor88mc/mcjig"
+Issues = "https://github.com/emperor88mc/mcjig/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.coverage.run]
+source = ["mcjig"]
+branch = false
+
+[tool.coverage.report]
+exclude_lines = [
+  "pragma: no cover",
+  "if TYPE_CHECKING:",
+  "raise NotImplementedError",
+]
+# A CLI's argparse wiring and a pytest plugin's option plumbing are covered by
+# the e2e job instead; unit-measuring them buys assertion theatre, not safety.
+omit = ["src/mcjig/pytest_plugin.py"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
