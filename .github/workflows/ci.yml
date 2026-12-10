@@ -35,16 +35,16 @@ jobs:
           pip install -e ".[dev]"
 
       # Windows PowerShell's Get-Content/Set-Content round trip silently
-      # rewrites UTF-8 as cp1252, so "—" becomes "â€”". Git stores it as valid
-      # UTF-8 and every other check stays green. Cheap guard, real damage.
+      # rewrites UTF-8 as cp1252, so one dash becomes three characters. Git
+      # stores that as valid UTF-8 and every other check stays green.
       - name: Encoding
         run: python scripts/check_encoding.py
 
       - name: Lint
-        run: ruff check src tests
+        run: ruff check src tests scripts
 
       - name: Format check
-        run: ruff format --check src tests
+        run: ruff format --check src tests scripts
 
       # Tests use committed fixtures and never touch the network, so this job
       # cannot go red because PaperMC or Mojang had a bad morning.

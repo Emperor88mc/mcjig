@@ -77,7 +77,7 @@ def downloads() -> dict[str, str]:
 def dependents() -> dict[str, str]:
     data = get(
         "https://api.github.com/search/code"
-        f"?q=mcjig+in:file+filename:pyproject.toml+filename:requirements.txt"
+        "?q=mcjig+in:file+filename:pyproject.toml+filename:requirements.txt"
     )
     if "__error__" in data:
         return {"dependents (search)": "needs auth; check manually"}

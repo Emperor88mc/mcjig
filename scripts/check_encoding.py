@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
-"""Fail if a tracked file contains mis-decoded UTF-8.
+"""Fail if a tracked file contains UTF-8 that was decoded as a single-byte codepage.
 
-Windows PowerShell 5.1's `Get-Content | Set-Content -Encoding utf8` round trip
-reads UTF-8 bytes as a single-byte codepage, so a character like "—" (UTF-8
-`E2 80 94`) is rewritten as the three characters `â€”`. Git records it as valid
-UTF-8, tests still pass, and the damage only shows up when someone reads the
-rendered file.
+Windows PowerShell 5.1's ``Get-Content | Set-Content -Encoding utf8`` round trip
+reads UTF-8 bytes as cp1252, so one character outside ASCII is rewritten as two
+to four characters. Git records the result as valid UTF-8, tests pass, lint
+passes, and nothing looks wrong until a human reads the rendered page. It has
+corrupted real files in this repository more than once.
 
-This has caught real corruption three times in this repository, always authored
-on Windows and always invisible to every other check. A cheap guard is what
-stops it being a recurring embarrassment.
+Detection is by round trip rather than by a table of known bad sequences: a run
+of characters that re-encodes to cp1252 bytes which then decode as *fewer*
+UTF-8 characters is, by definition, text that was decoded with the wrong codec.
+That also means this script contains no non-ASCII characters of its own, so it
+can never report itself.
 
-    python scripts/check_encoding.py [--fix]
-
-`--fix` repairs the sequences that have an unambiguous single character.
+    python scripts/check_encoding.py
+    python scripts/check_encoding.py --fix
 """
 
 from __future__ import annotations
@@ -23,29 +24,80 @@ import pathlib
 import subprocess
 import sys
 
-# Each signature is a leading fragment of UTF-8 bytes decoded as cp1252.
-# U+00C3 (Ã), U+00C2 (Â) and U+00E2+U+20AC (â€) do not occur in English prose
-# except as this exact mistake.
-SIGNATURES = {
-    "\u00c3": "UTF-8 decoded as Latin-1 ('Ã…' sequences)",
-    "\u00c2": "UTF-8 decoded as Latin-1 ('Â…' sequences)",
-    "\u00e2\u20ac": "UTF-8 decoded as cp1252 ('â€¦' sequences)",
-    "\u00e2\u0080": "UTF-8 decoded as Latin-1 ('â€¦' sequences)",
-    "\ufffd": "irreversible replacement character",
-}
+# Binary formats are not text; a byte sequence in them means nothing.
+SKIP_SUFFIXES = frozenset(
+    {".jar", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".zip", ".whl", ".gz", ".class"}
+)
 
-# Only sequences with exactly one correct interpretation are auto-fixed.
-REPAIRS = {
-    "\u00e2\u20ac\u201d": "\u2014",  # em dash
-    "\u00e2\u20ac\u201c": "\u2013",  # en dash
-    "\u00e2\u20ac\u009c": "\u201c",  # left double quote
-    "\u00e2\u20ac\u009d": "\u201d",  # right double quote
-    "\u00e2\u20ac\u2122": "\u2019",  # right single quote
-    "\u00e2\u20ac\u00a6": "\u2026",  # ellipsis
-    "\u00c2\u00a0": "\u00a0",        # non-breaking space
-}
+# Mojibake always starts with a character in this range, because those are the
+# high bytes of a multi-byte UTF-8 sequence standing alone.
+LEAD_MIN = 0x80
+LEAD_MAX = 0xFF
 
-SKIP_SUFFIXES = {".jar", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".zip", ".whl"}
+# The longest single UTF-8 character is 4 bytes, which becomes at most 4
+# characters under cp1252. Look at most one longer to be safe.
+MAX_SPAN = 5
+
+
+def chars_to_bytes(chunk: str) -> bytes | None:
+    """Map mis-decoded characters back to the bytes they came from.
+
+    cp1252 is what the damage usually is, but five of its byte values (0x81,
+    0x8D, 0x8F, 0x90, 0x9D) are undefined, and those are reachable: a UTF-8
+    trailing byte of 0x9D decoded as cp1252 becomes U+009D, which cp1252 cannot
+    re-encode. latin-1 covers the full 0x00-0xFF range, so it is the fallback
+    that makes the round trip total.
+    """
+    out = bytearray()
+    for char in chunk:
+        for codec in ("cp1252", "latin-1"):
+            try:
+                out += char.encode(codec)
+                break
+            except UnicodeEncodeError:
+                continue
+        else:
+            return None
+    return bytes(out)
+
+
+def mojibake_at(text: str, start: int) -> int:
+    """Length of the mis-decoded run at ``start``, or 0 if it is genuine text.
+
+    Returning a length means the caller can replace exactly that span, which is
+    how ``--fix`` repairs without needing to know which character was intended.
+    """
+    if not (LEAD_MIN <= ord(text[start]) <= LEAD_MAX):
+        return 0
+    for width in range(2, MAX_SPAN + 1):
+        raw = chars_to_bytes(text[start : start + width])
+        if raw is None:
+            break
+        try:
+            decoded = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            continue  # not a valid UTF-8 sequence, so it is real text
+        # Fewer characters out than in means bytes were collapsed: mis-decoded.
+        if len(decoded) < width:
+            return width
+    return 0
+
+
+def repair(text: str) -> tuple[str, int]:
+    out: list[str] = []
+    fixed = 0
+    i = 0
+    while i < len(text):
+        width = mojibake_at(text, i)
+        if width:
+            raw = chars_to_bytes(text[i : i + width])
+            out.append(raw.decode("utf-8") if raw else text[i])
+            fixed += 1
+            i += width
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out), fixed
 
 
 def tracked_files() -> list[pathlib.Path]:
@@ -56,52 +108,75 @@ def tracked_files() -> list[pathlib.Path]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--fix", action="store_true", help="repair unambiguous sequences")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fix", action="store_true", help="repair the damage in place")
     args = parser.parse_args()
 
-    damaged: list[tuple[pathlib.Path, str]] = []
-    fixed = 0
+    files = tracked_files()
+    damaged: list[tuple[pathlib.Path, int]] = []
+    repaired: list[tuple[pathlib.Path, int]] = []
 
-    for path in tracked_files():
+    for path in files:
         if not path.exists() or path.suffix.lower() in SKIP_SUFFIXES:
             continue
         try:
             text = path.read_bytes().decode("utf-8")
         except UnicodeDecodeError as exc:
-            damaged.append((path, f"not valid UTF-8: {exc}"))
+            damaged.append((path, -1))
+            print(f"NOT UTF-8  {path}: {exc}", file=sys.stderr)
             continue
 
         if args.fix:
-            original = text
-            for bad, good in REPAIRS.items():
-                text = text.replace(bad, good)
-            if text != original:
-                path.write_text(text, encoding="utf-8")
-                fixed += 1
+            new_text, count = repair(text)
+            if count:
+                # newline="" matters: the default translates \n to \r\n on
+                # Windows, so a repair would quietly rewrite every line ending
+                # in the file and bury the real change in the diff.
+                with path.open("w", encoding="utf-8", newline="") as handle:
+                    handle.write(new_text)
+                repaired.append((path, count))
+                text = new_text
 
-        for signature, why in SIGNATURES.items():
-            if signature in text:
-                damaged.append((path, why))
-                break
+        count = text.count("\ufffd")
+        i = 0
+        while i < len(text):
+            width = mojibake_at(text, i)
+            if width:
+                count += 1
+                i += width
+            else:
+                i += 1
+        if count:
+            damaged.append((path, count))
 
-    for path, why in damaged:
-        print(f"DAMAGED  {path}: {why}", file=sys.stderr)
+    for path, count in repaired:
+        print(f"repaired   {path}: {count} sequence(s)")
 
-    if fixed:
-        print(f"repaired {fixed} file(s)")
-        return 0
-
-    if damaged:
+    remaining = [(p, c) for p, c in damaged if c != -1]
+    if args.fix and remaining:
         print(
-            f"\n{len(damaged)} file(s) contain mis-decoded UTF-8.\n"
-            "Run `python scripts/check_encoding.py --fix`, then review the diff:\n"
-            "a repair is only correct if the surrounding text still reads properly.",
+            f"\n{len(remaining)} file(s) still damaged after --fix. "
+            "These may be genuinely non-ASCII text; read the diff before trusting it.",
+            file=sys.stderr,
+        )
+
+    if damaged and not args.fix:
+        for path, count in damaged:
+            detail = "not valid UTF-8" if count == -1 else f"{count} mis-decoded sequence(s)"
+            print(f"DAMAGED  {path}: {detail}", file=sys.stderr)
+        print(
+            f"\n{len(damaged)} of {len(files)} tracked file(s) contain text that was "
+            "decoded with the wrong codec.\n"
+            "Run `python scripts/check_encoding.py --fix`, then read the diff: the "
+            "repair is only correct if the surrounding words still make sense.",
             file=sys.stderr,
         )
         return 1
 
-    print(f"ok: {len(tracked_files())} tracked file(s), encoding clean")
+    if damaged:
+        return 1 if remaining else 0
+
+    print(f"ok: {len(files)} tracked file(s), encoding clean")
     return 0
 
 
