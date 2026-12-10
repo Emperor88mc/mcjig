@@ -34,3 +34,11 @@ world_the_end/
 logs/
 *.mca
 *.mcr
+
+# Paper's bootstrap scaffold. It appears in whatever directory `java -jar
+# server.jar` was run from, so it shows up if someone points --root at the repo
+# root instead of .mcjig/server. 150MB+, and reproducible — never commit it.
+cache/
+libraries/
+versions/
+bundler/
