@@ -1,8 +1,15 @@
-﻿name: Release
+name: Release
 
 on:
   push:
     tags: ["v*"]
+  # Manual runs are useful for re-cutting a release after a PyPI hiccup
+  # without deleting and re-pushing the tag.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to release (e.g. v0.1.0)"
+        required: true
 
 permissions:
   contents: read
@@ -46,6 +53,11 @@ jobs:
     name: publish to PyPI
     needs: build
     runs-on: ubuntu-latest
+    # PyPI publishing is opt-in until trusted publishing is configured on
+    # pypi.org. Without this gate every tag push shows a red X for a reason
+    # that has nothing to do with the code. Set the repository variable
+    # PYPI_PUBLISH=true once the pypi.org publisher is registered.
+    if: vars.PYPI_PUBLISH == 'true'
     environment:
       name: pypi
       url: https://pypi.org/p/mcjig
@@ -64,7 +76,7 @@ jobs:
 
   github-release:
     name: GitHub release
-    needs: publish
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
