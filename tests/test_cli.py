@@ -7,6 +7,7 @@ than by poking at functions — that way the argparse wiring is covered too.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -226,3 +227,92 @@ def test_run_refuses_without_eula(
     code = run_cli(["run", "--root", str(tmp_path / "srv"), "--", "echo", "hi"])
     assert code == 1
     assert "EULA" in capsys.readouterr().err
+
+
+# -- report-json -----------------------------------------------------------
+
+
+def test_report_json_records_the_run(
+    local_provider: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The GitHub Action sets its outputs from this file.
+
+    boot/stop are stubbed so this tests the JSON contract itself, without
+    needing Minecraft. The report must be written before the wrapped command
+    runs, and must survive the command failing — a failing CI job is exactly
+    when the ports are worth having.
+    """
+    import mcjig.server as server_mod
+
+    def fake_start(self):
+        self.boot_seconds = 1.234
+        return self
+
+    monkeypatch.setattr(server_mod.Server, "start", fake_start)
+    monkeypatch.setattr(server_mod.Server, "stop", lambda self, **kw: 0)
+
+    report = tmp_path / "report.json"
+    code = run_cli(
+        [
+            "run",
+            "--root",
+            str(tmp_path / "srv"),
+            "--accept-eula",
+            "--report-json",
+            str(report),
+            "--",
+            ps_python(),
+            "-c",
+            "import sys; sys.exit(0)",
+        ]
+    )
+    assert code == 0
+
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert data["provider"] == "local"
+    assert data["address"] == f"127.0.0.1:{data['port']}"
+    assert isinstance(data["rcon_port"], int)
+    assert data["rcon_port"] != data["port"]
+    assert data["boot_seconds"] == 1.234
+    assert Path(data["root"]).is_absolute()
+
+
+def test_report_json_survives_a_failing_command(
+    local_provider: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import mcjig.server as server_mod
+
+    monkeypatch.setattr(
+        server_mod.Server, "start", lambda self: setattr(self, "boot_seconds", 0.5) or self
+    )
+    monkeypatch.setattr(server_mod.Server, "stop", lambda self, **kw: 0)
+
+    report = tmp_path / "report.json"
+    code = run_cli(
+        [
+            "run",
+            "--root",
+            str(tmp_path / "srv"),
+            "--accept-eula",
+            "--report-json",
+            str(report),
+            "--",
+            ps_python(),
+            "-c",
+            "import sys; sys.exit(7)",
+        ]
+    )
+    # The wrapped command's exit code is passed through, uncorrupted.
+    assert code == 7
+    assert report.exists(), "report must be written even when the command fails"
+    assert json.loads(report.read_text(encoding="utf-8"))["boot_seconds"] == 0.5
+
+
+def ps_python() -> str:
+    return sys.executable

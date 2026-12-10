@@ -57,6 +57,9 @@ outputs:
   rcon-port:
     description: RCON port.
     value: ${{ steps.run.outputs.rcon-port }}
+  boot-seconds:
+    description: Boot time as reported by the server's own readiness line.
+    value: ${{ steps.run.outputs.boot-seconds }}
 
 runs:
   using: composite
@@ -86,9 +89,9 @@ runs:
         INPUT_PACKAGE_VERSION: ${{ inputs.mcjig-version }}
       run: |
         set -euo pipefail
-        if [ -n "$INPUT_PACKAGE_VERSION" ]; then
+        if [ -n "${INPUT_PACKAGE_VERSION:-}" ]; then
           # An explicit pin means PyPI, so the run is reproducible by version.
-          pip install "mcjig==$INPUT_PACKAGE_VERSION"
+          pip install "mcjig==${INPUT_PACKAGE_VERSION:-}"
         else
           # Install from this action's own directory. That makes the action
           # work before the package is on PyPI, and guarantees the code that
@@ -113,23 +116,49 @@ runs:
 
         # Build the argv as an array so nothing in the inputs can be
         # word-split into the wrong argument position.
-        args=(run --provider "$INPUT_PROVIDER" --memory "$INPUT_MEMORY"
-              --ready-timeout "$INPUT_READY_TIMEOUT")
+        args=(run --provider "${INPUT_PROVIDER:-}" --memory "${INPUT_MEMORY:-}"
+              --ready-timeout "${INPUT_READY_TIMEOUT:-}")
 
-        if [ -n "$INPUT_VERSION" ]; then
-          args+=(--version "$INPUT_VERSION")
+        if [ -n "${INPUT_VERSION:-}" ]; then
+          args+=(--version "${INPUT_VERSION:-}")
         fi
 
-        if [ -n "$INPUT_ROOT" ]; then
-          args+=(--root "$INPUT_ROOT")
+        if [ -n "${INPUT_ROOT:-}" ]; then
+          args+=(--root "${INPUT_ROOT:-}")
         fi
 
-        if [ "$INPUT_ACCEPT_EULA" = "true" ]; then
+        if [ "${INPUT_ACCEPT_EULA:-}" = "true" ]; then
           args+=(--accept-eula)
         else
           echo "::warning::accept-eula is not set. If the server is not already provisioned, mcjig will stop and explain, because it will not accept the Minecraft EULA on your behalf."
         fi
 
-        args+=(-- bash -c "$INPUT_COMMAND")
+        # --report-json must come BEFORE the `--` separator, or it becomes part
+        # of the user's command instead of a mcjig flag. Getting this wrong is
+        # silent: the report is never written and the outputs stay empty.
+        report="$RUNNER_TEMP/mcjig-report.json"
+        args+=(--report-json "$report")
 
-        mcjig "${args[@]}"
+        args+=(-- bash -c "${INPUT_COMMAND:-}")
+
+        # Capture the exit code rather than letting set -e abort: publishing
+        # the outputs matters most on a failing run, when knowing which ports
+        # were used is how you debug it.
+        rc=0
+        mcjig "${args[@]}" || rc=$?
+
+        # No heredoc here on purpose. A heredoc body inside a YAML block scalar
+        # keeps its indentation, which turns Python into an IndentationError and
+        # fails in a way that looks unrelated to the cause.
+        if [ -f "$report" ]; then
+          read_field() {
+            python -c 'import json,sys; print(json.load(open(sys.argv[1],encoding="utf-8"))[sys.argv[2]])' "$report" "$1"
+          }
+          {
+            echo "address=$(read_field address)"
+            echo "rcon-port=$(read_field rcon_port)"
+            echo "boot-seconds=$(read_field boot_seconds)"
+          } >> "$GITHUB_OUTPUT"
+        fi
+
+        exit $rc

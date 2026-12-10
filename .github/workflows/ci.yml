@@ -34,6 +34,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
 
+      # Windows PowerShell's Get-Content/Set-Content round trip silently
+      # rewrites UTF-8 as cp1252, so "—" becomes "â€”". Git stores it as valid
+      # UTF-8 and every other check stays green. Cheap guard, real damage.
+      - name: Encoding
+        run: python scripts/check_encoding.py
+
       - name: Lint
         run: ruff check src tests
 

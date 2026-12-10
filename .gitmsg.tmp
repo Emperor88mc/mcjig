@@ -1,0 +1,26 @@
+feat: report-json, working action outputs, and an encoding guard
+
+The action declared outputs it never set: GITHUB_OUTPUT was never written, so
+address and rcon-port resolved to empty strings and any workflow reading them
+would have silently used "" rather than failing. The self-test now asserts they
+are non-empty, which is how this was found.
+
+Two mistakes produced it, both silent. --report-json was appended after the `--`
+separator, so it became part of the user's command instead of a mcjig flag. And
+the report was read back with a heredoc inside a YAML block scalar, where the
+body keeps its indentation and Python dies with an IndentationError.
+
+mcjig run --report-json PATH writes provider, version, build, address, ports,
+boot time and root. The file is written before the wrapped command runs, so a
+failed job still records which ports it used.
+
+The shell block was then exercised directly against bash with a stub mcjig:
+success writes the three outputs, a failing command still writes them and
+passes the exit code through, and a missing report does not crash the step.
+
+Inputs now use ${INPUT_X:-} so `set -u` cannot fail on an input GitHub left unset.
+
+Also adds scripts/check_encoding.py, wired into CI. PowerShell's
+Get-Content/Set-Content round trip decodes UTF-8 as cp1252, turning an em dash
+into three characters. Git stores that as valid UTF-8, tests pass, lint passes,
+and the damage is invisible until someone reads the rendered page.

@@ -8,6 +8,7 @@ does not have to be Python, or a test suite, or anything in particular.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -162,6 +163,24 @@ def cmd_run(args: argparse.Namespace) -> int:
         flush=True,
     )
 
+    # A machine-readable record of the run: wrappers need the ports (the GitHub
+    # Action sets its outputs from this), and a failed CI job is much easier to
+    # diagnose when the ports it used are on disk. Written before the command
+    # runs so the file exists even if the command crashes.
+    if args.report_json:
+        report = {
+            "provider": build.provider,
+            "version": build.version,
+            "build": build.build,
+            "address": server.address,
+            "host": "127.0.0.1",
+            "port": server.port,
+            "rcon_port": server.rcon_port,
+            "boot_seconds": server.boot_seconds,
+            "root": str(config.root),
+        }
+        Path(args.report_json).write_text(json.dumps(report, indent=2), encoding="utf-8")
+
     env = dict(os.environ)
     env.update(
         MCJIG_ADDRESS=server.address,
@@ -226,6 +245,12 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--allow-alpha", action="store_true")
     run.add_argument("--ready-timeout", type=float, default=240.0)
     run.add_argument("--cwd", default=None)
+    run.add_argument(
+        "--report-json",
+        default=None,
+        metavar="PATH",
+        help="write a JSON record of the run (ports, version, boot time)",
+    )
     run.add_argument("command", nargs=argparse.REMAINDER)
     run.set_defaults(func=cmd_run)
     return parser
