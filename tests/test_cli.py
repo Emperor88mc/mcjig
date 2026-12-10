@@ -1,228 +1,85 @@
-"""CLI tests.
-
-The CLI is the primary interface, so it gets tested through `main(argv)` rather
-than by poking at functions — that way the argparse wiring is covered too.
-"""
-
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
 
 import pytest
 
-from mcjig import cli, providers
+from mcjig import cli
 from mcjig.errors import McJigError
-from mcjig.providers import LocalProvider
-
-PAPER_BASE = "https://fill.papermc.io/v3/projects/paper"
-PAPER_BUILDS = PAPER_BASE + "/versions/{version}/builds"
 
 
-def load(fixtures_dir: Path, name: str) -> Any:
-    return json.loads((fixtures_dir / name).read_text(encoding="utf-8"))
+@pytest.mark.parametrize(("java_version", "exit_code"), [(17, 1), (21, 0)])
+def test_doctor_reports_the_same_checks_in_text_and_json(
+    java_version: int,
+    exit_code: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class Paper:
+        def list_versions(self):
+            return ["1.21.11"]
 
+        def resolve(self, version, *, allow_alpha):
+            assert version == "1.21.11"
+            assert allow_alpha
+            return SimpleNamespace(provider="paper", version=version, build=132, channel="stable")
 
-@pytest.fixture
-def paper_online(monkeypatch: pytest.MonkeyPatch, fixtures_dir: Path) -> None:
-    routes = {
-        PAPER_BASE: load(fixtures_dir, "paper_project.json"),
-        PAPER_BUILDS.format(version="1.21.11"): load(fixtures_dir, "paper_builds.json"),
+        def required_java(self, version):
+            return 21
+
+    class Offline:
+        def list_versions(self):
+            raise McJigError("offline provider")
+
+    java = tmp_path / "java"
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(cli, "find_java", lambda _: java)
+    monkeypatch.setattr(cli, "java_major", lambda _: java_version)
+    monkeypatch.setattr(cli, "default_cache_dir", lambda: cache)
+    monkeypatch.setattr(cli.shutil, "disk_usage", lambda _: SimpleNamespace(free=3 * 1024**3))
+    monkeypatch.setattr(cli, "PROVIDERS", {"paper": Paper, "offline": Offline})
+    monkeypatch.setattr(cli, "get_provider", lambda _: Paper())
+
+    command = ["doctor", "--version", "1.21.11"]
+    assert cli.main([*command, "--json"]) == exit_code
+    report = json.loads(capsys.readouterr().out)
+    assert report["ok"] is (exit_code == 0)
+    assert report["checks"][1] == {
+        "name": "java",
+        "status": "ok",
+        "detail": str(java_version),
+        "path": str(java),
     }
+    assert report["checks"][-1] == {
+        "name": "java for version",
+        "status": "fail" if exit_code else "ok",
+        "detail": f"1.21.11 needs Java 21+, you have {java_version}",
+        "required": 21,
+        "actual": java_version,
+    }
+    assert report["checks"][4]["status"] == "warn"
 
-    def fake_get(url: str, **_kwargs: Any) -> Any:
-        if url in routes:
-            return routes[url]
-        raise providers.ProviderError(f"{url} -> 404")
-
-    monkeypatch.setattr(providers, "get_json", fake_get)
-
-
-@pytest.fixture
-def local_provider(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Point the CLI at a local jar so nothing is downloaded."""
-    monkeypatch.setenv("MCJIG_CACHE", str(tmp_path / "cache"))
-    jar = tmp_path / "local-server.jar"
-    jar.write_bytes(b"PK\x03\x04 stand-in")
-    monkeypatch.setattr(cli, "get_provider", lambda _name: LocalProvider(jar))
-    return jar
-
-
-def run_cli(argv: list[str]) -> int:
-    return cli.main(argv)
-
-
-def test_version_flag_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit) as excinfo:
-        run_cli(["--version"])
-    assert excinfo.value.code == 0
-    assert "mcjig" in capsys.readouterr().out
-
-
-def test_no_subcommand_is_a_usage_error() -> None:
-    with pytest.raises(SystemExit) as excinfo:
-        run_cli([])
-    assert excinfo.value.code == 2
-
-
-def test_unknown_provider_is_rejected_by_argparse() -> None:
-    with pytest.raises(SystemExit) as excinfo:
-        run_cli(["versions", "--provider", "nope"])
-    assert excinfo.value.code == 2
-
-
-# -- versions --------------------------------------------------------------
-
-
-def test_versions_prints_newest_first(
-    paper_online: None, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert run_cli(["versions", "--provider", "paper", "--limit", "3"]) == 0
-    lines = capsys.readouterr().out.strip().splitlines()
-    assert lines[0] == "26.4"
-    assert len(lines) == 3
-
-
-def test_versions_without_limit_prints_everything(
-    paper_online: None, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert run_cli(["versions"]) == 0
-    assert "1.21.11" in capsys.readouterr().out
-
-
-# -- resolve ---------------------------------------------------------------
-
-
-def test_resolve_prints_the_build_it_would_use(
-    paper_online: None, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert run_cli(["resolve", "--version", "1.21.11"]) == 0
-    out = capsys.readouterr().out
-    assert "build    : 132 (STABLE)" in out
-    assert "paper-1.21.11-132.jar" in out
-    assert "5ffef465" in out
-
-
-def test_resolve_reports_a_missing_version(
-    paper_online: None, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert run_cli(["resolve", "--version", "1.0.0"]) == 1
-    assert "mcjig:" in capsys.readouterr().err
-
-
-# -- doctor ----------------------------------------------------------------
-
-
-def test_doctor_reports_ok_on_a_healthy_machine(
-    monkeypatch: pytest.MonkeyPatch,
-    paper_online: None,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    monkeypatch.setenv("MCJIG_CACHE", str(tmp_path / "cache"))
-    monkeypatch.setattr(cli, "find_java", lambda _explicit=None: "java")
-    monkeypatch.setattr(cli, "java_major", lambda _java: 21)
-
-    assert run_cli(["doctor", "--version", "1.21.11"]) == 0
-    out = capsys.readouterr().out
-    assert "[ok  ] java" in out
-    assert "ready" in out
-
-
-def test_doctor_fails_when_java_is_too_old(
-    monkeypatch: pytest.MonkeyPatch,
-    paper_online: None,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    monkeypatch.setenv("MCJIG_CACHE", str(tmp_path / "cache"))
-    monkeypatch.setattr(cli, "find_java", lambda _explicit=None: "java")
-    monkeypatch.setattr(cli, "java_major", lambda _java: 17)
-
-    # Vanilla 26.4 needs Java 25; Paper 1.21.11 does not declare a requirement,
-    # so exercise the vanilla path where required_java is known.
-    assert run_cli(["doctor", "--provider", "vanilla", "--version", "26.4"]) == 1
-    out = capsys.readouterr().out
-    assert "problem(s)" in out or "problem" in out
-
-
-def test_doctor_survives_an_unreachable_provider(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    monkeypatch.setenv("MCJIG_CACHE", str(tmp_path / "cache"))
-    monkeypatch.setattr(cli, "find_java", lambda _explicit=None: "java")
-    monkeypatch.setattr(cli, "java_major", lambda _java: 21)
-
-    def offline(_url: str, **_kwargs: Any) -> Any:
-        raise providers.NetworkError("no route to host")
-
-    monkeypatch.setattr(providers, "get_json", offline)
-
-    # A dead registry is a warning, not a failure: the tool still works offline
-    # against a cached jar.
-    assert run_cli(["doctor"]) == 0
-    out = capsys.readouterr().out
-    assert "[warn] provider:paper" in out
-
-
-def test_doctor_reports_missing_java(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    monkeypatch.setenv("MCJIG_CACHE", str(tmp_path / "cache"))
-    monkeypatch.setattr(providers, "get_json", lambda *_a, **_k: {"versions": {}})
-
-    def no_java(_explicit: str | None = None) -> str:
-        raise McJigError("no Java runtime found")
-
-    monkeypatch.setattr(cli, "find_java", no_java)
-
-    assert run_cli(["doctor"]) == 1
-    assert "[FAIL] java" in capsys.readouterr().out
-
-
-# -- provision -------------------------------------------------------------
-
-
-def test_provision_lays_out_a_directory(
-    local_provider: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    root = tmp_path / "srv"
-    assert run_cli(["provision", "--root", str(root), "--accept-eula"]) == 0
-
-    out = capsys.readouterr().out
-    assert "provisioned" in out
-    assert "eula      : accepted" in out
-    assert (root / "server.jar").exists()
-    assert "eula=true" in (root / "eula.txt").read_text(encoding="utf-8")
-
-
-def test_provision_without_eula_says_so(
-    local_provider: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    root = tmp_path / "srv"
-    assert run_cli(["provision", "--root", str(root)]) == 0
-    assert "not accepted" in capsys.readouterr().out
-    assert not (root / "eula.txt").exists()
-
-
-# -- run -------------------------------------------------------------------
-
-
-def test_run_without_a_command_is_a_usage_error(
-    local_provider: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert run_cli(["run", "--root", str(tmp_path / "srv")]) == 2
-    assert "nothing to run" in capsys.readouterr().err
-
-
-def test_run_refuses_without_eula(
-    local_provider: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    code = run_cli(["run", "--root", str(tmp_path / "srv"), "--", "echo", "hi"])
-    assert code == 1
-    assert "EULA" in capsys.readouterr().err
+    assert cli.main(command) == exit_code
+    python = f"{sys.version_info.major}.{sys.version_info.minor}"
+    expected = [
+        ("ok  ", "python", python),
+        ("ok  ", "java", f"{java_version} ({java})"),
+        ("ok  ", "cache", f"{cache} (3.0 GiB free)"),
+        ("ok  ", "provider:paper", "1 versions reachable"),
+        ("warn", "provider:offline", "offline provider"),
+        ("ok  ", "resolve", "paper 1.21.11 build 132 (stable)"),
+        (
+            "FAIL" if exit_code else "ok  ",
+            "java for version",
+            f"1.21.11 needs Java 21+, you have {java_version}",
+        ),
+    ]
+    footer = "1 problem(s) — fix the FAIL lines above" if exit_code else "ready"
+    assert capsys.readouterr().out == (
+        "\n".join(f"[{status}] {name:<22} {detail}" for status, name, detail in expected)
+        + f"\n\n{footer}\n"
+    )

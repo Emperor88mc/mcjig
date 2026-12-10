@@ -8,11 +8,14 @@ does not have to be Python, or a test suite, or anything in particular.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
 import sys
+from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Literal
 
 from . import __version__
 from .cache import default_cache_dir
@@ -20,77 +23,100 @@ from .errors import McJigError
 from .providers import PROVIDERS, get_provider
 from .server import Server, ServerConfig, find_java, java_major
 
-OK, WARN, FAIL = "ok  ", "warn", "FAIL"
+
+@dataclass(frozen=True)
+class DoctorCheck:
+    name: str
+    status: Literal["ok", "warn", "fail"]
+    detail: str
+    path: str | None = None
+    required: int | None = None
+    actual: int | None = None
 
 
-def _print(status: str, label: str, detail: str = "") -> None:
-    print(f"[{status}] {label:<22} {detail}".rstrip())
-
-
-def cmd_doctor(args: argparse.Namespace) -> int:
-    failures = 0
+def doctor_checks(args: argparse.Namespace) -> list[DoctorCheck]:
+    checks = []
 
     major, minor = sys.version_info[:2]
     if (major, minor) >= (3, 10):
-        _print(OK, "python", f"{major}.{minor}")
+        checks.append(DoctorCheck("python", "ok", f"{major}.{minor}"))
     else:
-        _print(FAIL, "python", f"{major}.{minor} — mcjig needs 3.10+")
-        failures += 1
+        checks.append(DoctorCheck("python", "fail", f"{major}.{minor} — mcjig needs 3.10+"))
 
     local_java = 0
     try:
         java = find_java(args.java)
         local_java = java_major(java)
-        _print(OK, "java", f"{local_java} ({java})")
+        checks.append(DoctorCheck("java", "ok", str(local_java), path=str(java)))
     except McJigError as exc:
-        _print(FAIL, "java", str(exc).splitlines()[0])
-        failures += 1
+        checks.append(DoctorCheck("java", "fail", str(exc).splitlines()[0]))
 
     cache_dir = default_cache_dir()
     try:
         cache_dir.mkdir(parents=True, exist_ok=True)
         free = shutil.disk_usage(cache_dir).free / (1024**3)
-        _print(OK, "cache", f"{cache_dir} ({free:.1f} GiB free)")
+        checks.append(DoctorCheck("cache", "ok", f"{cache_dir} ({free:.1f} GiB free)"))
     except OSError as exc:
-        _print(FAIL, "cache", f"{cache_dir}: {exc}")
-        failures += 1
+        checks.append(DoctorCheck("cache", "fail", f"{cache_dir}: {exc}"))
 
     for name, cls in PROVIDERS.items():
         try:
             count = len(cls().list_versions())
-            _print(OK, f"provider:{name}", f"{count} versions reachable")
+            checks.append(DoctorCheck(f"provider:{name}", "ok", f"{count} versions reachable"))
         except McJigError as exc:
-            _print(WARN, f"provider:{name}", str(exc).splitlines()[0])
+            checks.append(DoctorCheck(f"provider:{name}", "warn", str(exc).splitlines()[0]))
 
     if args.version:
         try:
             provider = get_provider(args.provider)
             build = provider.resolve(args.version, allow_alpha=True)
-            _print(
-                OK,
-                "resolve",
-                f"{build.provider} {build.version} build {build.build} ({build.channel})",
+            checks.append(
+                DoctorCheck(
+                    "resolve",
+                    "ok",
+                    f"{build.provider} {build.version} build {build.build} ({build.channel})",
+                )
             )
             required = provider.required_java(build.version)
-            if required and local_java and local_java < required:
-                _print(
-                    FAIL,
-                    "java for version",
-                    f"{build.version} needs Java {required}+, you have {local_java}",
-                )
-                failures += 1
-            elif required:
-                _print(
-                    OK,
-                    "java for version",
-                    f"{build.version} needs Java {required}+, you have {local_java}",
+            if required:
+                checks.append(
+                    DoctorCheck(
+                        "java for version",
+                        "fail" if local_java and local_java < required else "ok",
+                        f"{build.version} needs Java {required}+, you have {local_java}",
+                        required=required,
+                        actual=local_java,
+                    )
                 )
         except McJigError as exc:
-            _print(FAIL, "resolve", str(exc).splitlines()[0])
-            failures += 1
+            checks.append(DoctorCheck("resolve", "fail", str(exc).splitlines()[0]))
 
-    print()
-    print("ready" if failures == 0 else f"{failures} problem(s) — fix the FAIL lines above")
+    return checks
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    checks = doctor_checks(args)
+    failures = sum(check.status == "fail" for check in checks)
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "ok": failures == 0,
+                    "checks": [
+                        {key: value for key, value in asdict(check).items() if value is not None}
+                        for check in checks
+                    ],
+                },
+                indent=2,
+            )
+        )
+    else:
+        labels = {"ok": "ok  ", "warn": "warn", "fail": "FAIL"}
+        for check in checks:
+            detail = check.detail if check.path is None else f"{check.detail} ({check.path})"
+            print(f"[{labels[check.status]}] {check.name:<22} {detail}".rstrip())
+        print()
+        print("ready" if failures == 0 else f"{failures} problem(s) — fix the FAIL lines above")
     return 0 if failures == 0 else 1
 
 
@@ -192,6 +218,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--version", dest="version", default=None, help="Minecraft version")
 
     doc = sub.add_parser("doctor", help="check this machine can run a server")
+    doc.add_argument("--json", action="store_true", help="output a machine-readable report")
     doc.add_argument("--java", default=None, help="path to a java executable")
     doc.add_argument("--provider", default="paper", choices=sorted(PROVIDERS))
     doc.add_argument("--version", dest="version", default=None)
