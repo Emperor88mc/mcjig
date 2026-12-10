@@ -26,8 +26,11 @@ Because `eula=true` is your legal attestation, not the tool's. See
 [Concepts §4](concepts.md#4-the-eula-is-not-ours-to-accept).
 
 **Can I run several servers in parallel?**
-Yes. Each `Server` picks its own free game and RCON ports, so parallel CI jobs on one
-machine do not collide.
+Yes. Each `Server` picks free game and RCON ports. If another process binds one
+before the server starts, mcjig logs a warning and retries with fresh automatic
+ports. The default limit is three startup attempts, configurable through
+`ServerConfig.bind_attempts`. Explicit ports stay fixed. If startup still
+fails, the error lists the port pairs that were tried.
 
 **Does it work with mods, not just plugins?**
 Today it deploys jars into `plugins/`. Mod loaders (Fabric, NeoForge) need a different

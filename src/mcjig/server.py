@@ -9,6 +9,7 @@ hoping is why integration suites are slow and flaky; Paper prints
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shutil
@@ -27,7 +28,9 @@ from .rcon import RconClient
 
 DONE_RE = re.compile(r"Done \((?P<seconds>[0-9.]+)s\)!")
 EULA_RE = re.compile(r"(?i)you need to agree to the eula")
+BIND_FAILURE_RE = re.compile(r"failed to bind to port|address already in use", re.IGNORECASE)
 JAVA_MAJOR_RE = re.compile(r'version "(?P<v>[0-9]+)(?:\.(?P<rest>[0-9._]+))?"')
+logger = logging.getLogger(__name__)
 
 DEFAULT_PROPERTIES: dict[str, str] = {
     "online-mode": "false",
@@ -111,8 +114,12 @@ class ServerConfig:
     #: a non-JVM server. When set, Java checks are skipped and this argv is
     #: executed as-is.
     launch_command: list[str] | None = None
+    #: Maximum startup attempts after a listener reports a port conflict.
+    bind_attempts: int = 3
 
     def __post_init__(self) -> None:
+        if self.bind_attempts < 1:
+            raise ValueError("bind_attempts must be at least 1")
         # Resolve to an absolute path immediately. start() runs the JVM with
         # cwd=root, so a relative root turns the jar path into
         # ".mcjig/server/server.jar" evaluated *inside* ".mcjig/server" — the
@@ -166,6 +173,16 @@ class Server:
         if self.config.accept_eula:
             self._write_eula(True)
 
+        self._write_server_properties()
+
+        if self.config.plugins:
+            plugin_dir = root / "plugins"
+            plugin_dir.mkdir(exist_ok=True)
+            for plugin in self.config.plugins:
+                shutil.copyfile(plugin, plugin_dir / Path(plugin).name)
+        return self
+
+    def _write_server_properties(self) -> None:
         props = dict(DEFAULT_PROPERTIES)
         props.update(
             {
@@ -176,13 +193,6 @@ class Server:
         )
         props.update(self.config.properties)
         self._write_properties(props)
-
-        if self.config.plugins:
-            plugin_dir = root / "plugins"
-            plugin_dir.mkdir(exist_ok=True)
-            for plugin in self.config.plugins:
-                shutil.copyfile(plugin, plugin_dir / Path(plugin).name)
-        return self
 
     def _write_eula(self, accepted: bool) -> None:
         self.eula_path.write_text(
@@ -246,6 +256,67 @@ class Server:
                 "nogui",
                 *self.config.extra_args,
             ]
+
+        attempted: list[tuple[str, str]] = []
+        properties = self.config.properties
+        for attempt in range(1, self.config.bind_attempts + 1):
+            game_port = properties.get("server-port", str(self.port))
+            rcon_port = properties.get("rcon.port", str(self.rcon_port))
+            attempted.append((game_port, rcon_port))
+            try:
+                self._start_once(cmd)
+                return self
+            except ServerStartError as failure:
+                if not any(BIND_FAILURE_RE.search(line) for line in failure.log_tail):
+                    raise
+                self.stop(force=True)
+                if attempt == self.config.bind_attempts or not self._replace_ports(attempted):
+                    ports = "; ".join(
+                        f"game port {game}, RCON port {rcon}" for game, rcon in attempted
+                    )
+                    raise ServerStartError(
+                        f"server could not bind ({ports}). Check whether another process is using "
+                        "one of these ports. Free any explicitly set port or select another.",
+                        failure.log_tail,
+                    ) from failure
+                logger.warning(
+                    "retrying after a port conflict on game port %s or RCON port %s "
+                    "(attempt %d of %d)",
+                    game_port,
+                    rcon_port,
+                    attempt + 1,
+                    self.config.bind_attempts,
+                )
+                self._write_server_properties()
+        raise AssertionError("bind_attempts must be positive")
+
+    def _replace_ports(self, attempted: list[tuple[str, str]]) -> bool:
+        properties = self.config.properties
+        replace_game = not self.config.port and "server-port" not in properties
+        replace_rcon = not self.config.rcon_port and "rcon.port" not in properties
+        if not (replace_game or replace_rcon):
+            return False
+
+        excluded = {port for attempt in attempted for port in attempt}
+        game, rcon = self.port, self.rcon_port
+        # Port zero can return an earlier choice. Bound selection as well as startup.
+        for _ in range(20):
+            candidate = free_port()
+            if str(candidate) in excluded:
+                continue
+            if replace_game:
+                game = candidate
+                replace_game = False
+            else:
+                rcon = candidate
+                replace_rcon = False
+            excluded.add(str(candidate))
+            if not (replace_game or replace_rcon):
+                self.port, self.rcon_port = game, rcon
+                return True
+        return False
+
+    def _start_once(self, cmd: list[str]) -> None:
         self.logs.clear()
         self._ready.clear()
         self._exited.clear()
@@ -270,7 +341,7 @@ class Server:
         while time.monotonic() < deadline:
             if self._ready.wait(timeout=0.2):
                 self.boot_seconds = self._elapsed
-                return self
+                return
             if self._exited.is_set():
                 self._raise_from_logs()
         self.stop(force=True)
