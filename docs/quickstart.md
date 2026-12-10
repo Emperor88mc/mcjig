@@ -5,7 +5,7 @@ Five minutes from nothing to a plugin test against a real server.
 ## 1. Check your machine
 
 ```bash
-pip install "git+https://github.com/emperor88mc/mcjig@v0.1.2"
+pip install "git+https://github.com/emperor88mc/mcjig@v0.1.3"
 mcjig doctor
 ```
 
@@ -51,6 +51,38 @@ in seconds. The server directory is `.mcjig/server` — add it to `.gitignore`.
 `--accept-eula` means *you* accept [Minecraft's EULA](https://aka.ms/MinecraftEULA).
 mcjig never sets it on its own, and it never guesses.
 
+### Load your plugin
+
+`--plugin` stages a jar into `plugins/` before the server starts. Repeat it for several.
+
+```bash
+mcjig run --accept-eula \
+  --plugin build/libs/MyPlugin-1.0.0.jar \
+  -- echo "plugin is installed"
+```
+
+```console
+mcjig: staged 1 file(s) into /home/you/repo/.mcjig/server/plugins: MyPlugin-1.0.0.jar
+mcjig: paper 1.21.11 ready in 12.1s on 127.0.0.1:52170
+plugin is installed
+mcjig: server stopped
+```
+
+If the staging line does not appear, the jar was not copied and nothing else you see
+afterwards means anything. Check the path first.
+
+### Test a jar that is not on a download site
+
+`--jar` boots exactly the file you name and skips downloading:
+
+```bash
+mcjig run --jar ./build/paper-patched.jar --version 1.21.11-132 --accept-eula -- ./smoke.sh
+```
+
+`--version` is only a label in this mode. The jar's SHA-256 becomes the build id, so
+`mcjig resolve --jar ./build/paper-patched.jar` prints a digest you can compare against
+the artifact you meant to test.
+
 ## 4. Point your tests at it
 
 ### Any language
@@ -91,7 +123,7 @@ Options: `--mcjig-provider`, `--mcjig-memory`, `--mcjig-root`.
   with:
     distribution: temurin
     java-version: '21'
-- run: pip install "git+https://github.com/emperor88mc/mcjig@v0.1.2" pytest
+- run: pip install "git+https://github.com/emperor88mc/mcjig@v0.1.3" pytest
 - run: mcjig run --accept-eula -- pytest -q
 ```
 

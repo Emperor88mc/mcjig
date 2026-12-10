@@ -332,3 +332,102 @@ def test_python_dash_m_works(capsys: pytest.CaptureFixture[str]) -> None:
         module_main(["--version"])
     assert excinfo.value.code == 0
     assert mcjig.__version__ in capsys.readouterr().out
+
+
+# -- --jar and --plugin -----------------------------------------------------
+
+
+def test_jar_selects_the_local_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """--jar is the only way to reach the local provider.
+
+    It cannot be a name in PROVIDERS because it needs a path, so the flag is the
+    selector. This is the escape hatch for forks, snapshots and offline CI.
+    """
+    monkeypatch.setenv("MCJIG_CACHE", str(tmp_path / "cache"))
+    jar = tmp_path / "custom-server.jar"
+    jar.write_bytes(b"PK\x03\x04 pretend jar")
+
+    assert run_cli(["resolve", "--jar", str(jar)]) == 0
+    out = capsys.readouterr().out
+    assert "provider : local" in out
+    assert "custom-server.jar" in out
+    # The digest must be of this file, since the cache verifies it on every read.
+    import hashlib
+
+    assert hashlib.sha256(jar.read_bytes()).hexdigest() in out
+
+
+def test_provision_with_jar_stages_plugins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The plugin is the reason to boot a server at all, so it must be staged."""
+    monkeypatch.setenv("MCJIG_CACHE", str(tmp_path / "cache"))
+    jar = tmp_path / "server.jar"
+    jar.write_bytes(b"PK\x03\x04 server")
+    plugin = tmp_path / "MyPlugin.jar"
+    plugin.write_bytes(b"PK\x03\x04 plugin bytes")
+    root = tmp_path / "srv"
+
+    assert (
+        run_cli(
+            [
+                "provision",
+                "--jar",
+                str(jar),
+                "--root",
+                str(root),
+                "--plugin",
+                str(plugin),
+            ]
+        )
+        == 0
+    )
+    assert (root / "plugins" / "MyPlugin.jar").read_bytes() == plugin.read_bytes()
+    assert (root / "server.jar").exists()
+
+
+def test_local_without_jar_says_what_is_missing(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Naming the missing flag beats an argparse error that lists only paper/vanilla."""
+    assert run_cli(["resolve", "--provider", "local"]) == 1
+    assert "--jar" in capsys.readouterr().err
+
+
+def test_jar_that_does_not_exist_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run_cli(["resolve", "--jar", str(tmp_path / "nope.jar")]) == 1
+    assert "not a file" in capsys.readouterr().err
+
+
+def test_run_honours_jar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`run` must resolve --jar too.
+
+    This exists because it did not: the flag was wired into resolve, provision
+    and versions, but the command people actually use still called
+    get_provider(), so --jar was ignored and paper was resolved instead.
+
+    The network is blocked on purpose. With it available, the buggy version
+    downloads a real Paper jar and then fails the EULA check exactly like the
+    correct version -- the test would pass either way. A ProviderError instead of
+    an EULA error is the tell that --jar was ignored.
+    """
+
+    def offline(*_args: object, **_kwargs: object) -> object:
+        raise providers.ProviderError("offline: no provider should be contacted")
+
+    monkeypatch.setattr(providers, "get_json", offline)
+    monkeypatch.setenv("MCJIG_CACHE", str(tmp_path / "cache"))
+    jar = tmp_path / "server.jar"
+    jar.write_bytes(b"PK\x03\x04 server")
+    root = tmp_path / "srv"
+
+    code = run_cli(["run", "--jar", str(jar), "--root", str(root), "--", "echo", "hi"])
+
+    err = capsys.readouterr().err.lower()
+    assert code == 1
+    assert "eula" in err, f"expected the EULA check, got: {err!r}"
+    assert (root / "server.jar").exists()

@@ -50,6 +50,44 @@ Your command gets the server's coordinates in the environment:
 No Docker. No wrapper language. If it can read environment variables, it can use mcjig —
 Java, Rust, Go, Node, a shell script, anything.
 
+## Test your plugin, not a bare server
+
+A server with nothing installed is not an integration test. Point `--plugin` at your jar
+and it is staged into `plugins/` before boot. Repeat the flag for several.
+
+```console
+$ mcjig run --accept-eula \
+    --plugin build/libs/MyPlugin-1.0.0.jar \
+    -- ./gradlew integrationTest
+mcjig: staged 1 file(s) into /home/you/repo/.mcjig/server/plugins: MyPlugin-1.0.0.jar
+mcjig: paper 1.21.11 ready in 12.1s on 127.0.0.1:52170
+```
+
+(the staged path is absolute, because a relative one is useless in CI logs where the
+working directory is the thing you are least sure about)
+
+The staging line is the point: a plugin that never loaded looks identical to a plugin
+that loaded and did nothing, and you find out from a failing assertion 40 seconds later.
+mcjig tells you what it copied, before the boot.
+
+## Boot a jar you already have
+
+Forks, patched builds, a snapshot from another job — `--jar` boots exactly the file you
+name instead of downloading one:
+
+```console
+$ mcjig run --jar ./paper-1.21.11-132.jar --version 1.21.11-132 --accept-eula -- ./smoke.sh
+mcjig: local 1.21.11-132 ready in 9.8s on 127.0.0.1:52170
+```
+
+`--version` only labels the run here; nothing is downloaded either way. Without it the
+version reads `custom`.
+
+The jar's SHA-256 becomes the build id, so `mcjig resolve --jar` tells you whether you
+are about to test the artifact you think you are. Combine with `--plugin` to test your
+plugin against a server build that is not on any download site yet.
+
+
 ## Use it as a GitHub Action
 
 One step instead of a setup dance. The action installs mcjig, a JDK, and caches the
@@ -85,7 +123,7 @@ code that runs is exactly what you audited — with no PyPI dependency in betwee
 ## Install
 
 ```bash
-pip install "git+https://github.com/emperor88mc/mcjig@v0.1.2"
+pip install "git+https://github.com/emperor88mc/mcjig@v0.1.3"
 ```
 
 That is the install that works today. A PyPI release is blocked on trusted-publisher setup

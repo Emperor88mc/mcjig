@@ -42,6 +42,19 @@ inputs:
       keep worlds between jobs, or to run two independent servers in one job.
     required: false
     default: ""
+  jar:
+    description: |
+      Path to a server jar to boot instead of downloading one. Selects the local
+      provider. Use it for forks, patched builds, or a jar produced by an
+      earlier job.
+    required: false
+    default: ""
+  plugins:
+    description: |
+      Jars to stage into plugins/ before boot, one path per line. This is the
+      reason to boot a server at all.
+    required: false
+    default: ""
   mcjig-version:
     description: |
       Install this mcjig version from PyPI instead of the action's own source.
@@ -111,6 +124,8 @@ runs:
         INPUT_MEMORY: ${{ inputs.memory }}
         INPUT_READY_TIMEOUT: ${{ inputs.ready-timeout }}
         INPUT_ROOT: ${{ inputs.root }}
+        INPUT_JAR: ${{ inputs.jar }}
+        INPUT_PLUGINS: ${{ inputs.plugins }}
       run: |
         set -euo pipefail
 
@@ -126,6 +141,18 @@ runs:
         if [ -n "${INPUT_ROOT:-}" ]; then
           args+=(--root "${INPUT_ROOT:-}")
         fi
+
+        if [ -n "${INPUT_JAR:-}" ]; then
+          args+=(--jar "${INPUT_JAR:-}")
+        fi
+
+        # One plugin per line. A here-string rather than a heredoc: the body of
+        # a heredoc inside a YAML block scalar keeps its indentation, which is a
+        # trap this file has already fallen into once.
+        while IFS= read -r plugin; do
+          [ -z "$plugin" ] && continue
+          args+=(--plugin "$plugin")
+        done <<< "${INPUT_PLUGINS:-}"
 
         if [ "${INPUT_ACCEPT_EULA:-}" = "true" ]; then
           args+=(--accept-eula)

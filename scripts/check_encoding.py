@@ -100,6 +100,29 @@ def repair(text: str) -> tuple[str, int]:
     return "".join(out), fixed
 
 
+PROSE_SUFFIXES = frozenset({".md", ".rst", ".txt"})
+
+
+def flattened_dashes(path: pathlib.Path, text: str) -> list[int]:
+    """Line numbers where an em dash looks like it became " ? ".
+
+    Encoding text as ASCII with replacement turns every non-ASCII character into
+    a question mark, and a dash in the middle of a sentence is the usual victim:
+    "already have ? a fork". That is not mis-decoded UTF-8, so the checks above
+    cannot see it, and it reads as a typo rather than as corruption.
+
+    Report-only on purpose. A " ? " in prose is not proof of anything, and a
+    wrong automatic repair to an em dash would be a second silent edit.
+    """
+    if path.suffix.lower() not in PROSE_SUFFIXES:
+        return []
+    return [
+        number
+        for number, line in enumerate(text.splitlines(), 1)
+        if " ? " in line or line.rstrip().endswith(" ?")
+    ]
+
+
 def tracked_files() -> list[pathlib.Path]:
     out = subprocess.run(
         ["git", "ls-files", "-z"], capture_output=True, text=True, check=True
@@ -114,6 +137,7 @@ def main() -> int:
 
     files = tracked_files()
     damaged: list[tuple[pathlib.Path, int]] = []
+    suspects: list[tuple[pathlib.Path, int]] = []
     repaired: list[tuple[pathlib.Path, int]] = []
 
     for path in files:
@@ -149,6 +173,9 @@ def main() -> int:
         if count:
             damaged.append((path, count))
 
+        for number in flattened_dashes(path, text):
+            suspects.append((path, number))
+
     for path, count in repaired:
         print(f"repaired   {path}: {count} sequence(s)")
 
@@ -172,6 +199,19 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
+
+    for path, number in suspects:
+        print(
+            f"SUSPECT  {path}:{number}: ' ? ' where an em dash probably was -- "
+            "an ASCII encode turns '\u2014' into '?'",
+            file=sys.stderr,
+        )
+    if suspects:
+        print(
+            f"\n{len(suspects)} line(s) may have had a dash flattened to '?'. "
+            "Reported, not repaired: check each one.",
+            file=sys.stderr,
+        )
 
     if damaged:
         return 1 if remaining else 0

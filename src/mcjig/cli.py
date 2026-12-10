@@ -18,7 +18,7 @@ from pathlib import Path
 from . import __version__
 from .cache import default_cache_dir
 from .errors import McJigError
-from .providers import PROVIDERS, get_provider
+from .providers import PROVIDERS, LocalProvider, Provider, ProviderError, get_provider
 from .server import Server, ServerConfig, find_java, java_major
 
 OK, WARN, FAIL = "ok  ", "warn", "FAIL"
@@ -95,8 +95,29 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     return 0 if failures == 0 else 1
 
 
+def _provider_from_args(args: argparse.Namespace) -> Provider:
+    """The provider these arguments describe.
+
+    "local" is not in PROVIDERS because it cannot be built from a name alone: it
+    needs the path of the jar you already have. --jar is what selects it, so
+    --provider local without one is a mistake worth naming, rather than an
+    argparse error listing only paper and vanilla.
+    """
+    jar = getattr(args, "jar", None)
+    if jar:
+        path = Path(jar).expanduser()
+        if not path.is_file():
+            raise ProviderError(f"--jar {path} is not a file")
+        return LocalProvider(path, version=args.version or "custom")
+    if args.provider == "local":
+        raise ProviderError(
+            "--provider local needs --jar PATH: its whole point is to boot a jar you already have"
+        )
+    return get_provider(args.provider)
+
+
 def cmd_versions(args: argparse.Namespace) -> int:
-    provider = get_provider(args.provider)
+    provider = _provider_from_args(args)
     versions = provider.list_versions()
     limit = args.limit or len(versions)
     for version in versions[:limit]:
@@ -105,7 +126,7 @@ def cmd_versions(args: argparse.Namespace) -> int:
 
 
 def cmd_resolve(args: argparse.Namespace) -> int:
-    provider = get_provider(args.provider)
+    provider = _provider_from_args(args)
     build = provider.resolve(args.version, allow_alpha=args.allow_alpha)
     art = build.artifact
     print(f"provider : {build.provider}")
@@ -120,7 +141,7 @@ def cmd_resolve(args: argparse.Namespace) -> int:
 
 
 def cmd_provision(args: argparse.Namespace) -> int:
-    provider = get_provider(args.provider)
+    provider = _provider_from_args(args)
     build = provider.resolve(args.version, allow_alpha=args.allow_alpha)
     config = ServerConfig(
         build=build,
@@ -144,7 +165,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         print("mcjig run: nothing to run. Usage: mcjig run [options] -- <command>", file=sys.stderr)
         return 2
 
-    provider = get_provider(args.provider)
+    provider = _provider_from_args(args)
     build = provider.resolve(args.version, allow_alpha=args.allow_alpha)
     config = ServerConfig(
         build=build,
@@ -156,6 +177,12 @@ def cmd_run(args: argparse.Namespace) -> int:
         ready_timeout=args.ready_timeout,
     )
     server = Server(config).provision()
+    if config.plugins:
+        names = ", ".join(p.name for p in config.plugins)
+        print(
+            f"mcjig: staged {len(config.plugins)} file(s) into {config.root / 'plugins'}: {names}",
+            flush=True,
+        )
     server.start()
     booted = f"{server.boot_seconds:.1f}s" if server.boot_seconds is not None else "?"
     print(
@@ -198,6 +225,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         print("mcjig: server stopped", flush=True)
 
 
+PROVIDER_CHOICES = sorted(set(PROVIDERS) | {"local"})
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mcjig",
@@ -207,8 +237,14 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command_name", required=True)
 
     def add_common(p: argparse.ArgumentParser) -> None:
-        p.add_argument("--provider", default="paper", choices=sorted(PROVIDERS))
+        p.add_argument("--provider", default="paper", choices=PROVIDER_CHOICES)
         p.add_argument("--version", dest="version", default=None, help="Minecraft version")
+        p.add_argument(
+            "--jar",
+            default=None,
+            metavar="PATH",
+            help="boot this jar instead of downloading one (selects the local provider)",
+        )
 
     doc = sub.add_parser("doctor", help="check this machine can run a server")
     doc.add_argument("--java", default=None, help="path to a java executable")

@@ -6,6 +6,45 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.1.3] — 2026-12-10
+
+### Added
+- **`--jar PATH` on `run`, `provision`, `resolve` and `versions`.** Boots a jar you
+  already have — a fork, a patched build, a snapshot from another job — instead of
+  downloading one. The local provider existed but was unreachable: it needs a path, and
+  `PROVIDERS[name]()` takes no arguments, so nothing could select it. `--provider local`
+  without `--jar` now says so, rather than failing as an argparse choices error listing
+  only paper and vanilla.
+- **`jar` and `plugins` inputs on the GitHub Action**, so the same workflows work in CI.
+  The `provider` input already advertised `local` and nothing implemented it.
+- `run` and `provision` now print what they staged into `plugins/`. A plugin that never
+  loaded looks exactly like one that loaded and did nothing.
+
+### Fixed
+- **`python -m mcjig` did not work.** There was no `__main__.py`, so the fallback people
+  reach for when the console script is not on PATH failed with "No module named
+  `mcjig.__main__`", which reads like a broken install.
+- **A failed boot reported "exit code None".** The reader thread sees stdout EOF a moment
+  before the child is reaped, so `returncode` was still `None` — the one number that
+  explains the failure was the one number missing.
+- **The Release workflow failed on every tag.** It used a heredoc with its argument
+  placed after the terminator, so bash executed `v0.1.2` as a command and the version
+  check never ran. The check is now `scripts/check_version_tag.py`. Tags also matched
+  `v*`, so the moving `v1` tag started releases; only `v*.*.*` does now.
+- **The README told people to run `pip install mcjig`,** which fails: the package is not
+  on PyPI. It now names the tag, and says why.
+- Three of five README badges rendered as errors (PyPI version, Python versions, and a
+  Scorecard badge for a repo that was never in their database). Replaced with claims that
+  are checkable in `pyproject.toml`.
+
+### Removed
+- The Scorecard workflow. Its image is served from Google's registry, which refuses
+  anonymous pulls for OpenSSF's own project. Preserved in
+  `docs/archive/scorecard.yml.disabled` with the command to try before re-enabling;
+  see `docs/decisions.md`.
+
 ### Planned
 - Fabric and NeoForge providers (see the `adapter` label)
 - Mod deployment path alongside the plugin path
@@ -89,7 +128,8 @@ First release. Everything here is new.
   build in the best available channel.
 - No Windows-specific CI job yet; the process layer is exercised on Linux and macOS.
 
-[Unreleased]: https://github.com/emperor88mc/mcjig/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/emperor88mc/mcjig/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/emperor88mc/mcjig/releases/tag/v0.1.3
 [0.1.2]: https://github.com/emperor88mc/mcjig/releases/tag/v0.1.2
 [0.1.1]: https://github.com/emperor88mc/mcjig/releases/tag/v0.1.1
 [0.1.0]: https://github.com/emperor88mc/mcjig/releases/tag/v0.1.0

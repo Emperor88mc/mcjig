@@ -298,7 +298,17 @@ class Server:
         tail = list(self.logs)
         if any(EULA_RE.search(line) for line in tail):
             raise EulaRequired(str(self.eula_path))
-        code = self._proc.returncode if self._proc else None
+        # _pump sets _exited on stdout EOF, which happens a moment before the
+        # process is reaped -- so returncode is still None here and the error
+        # said "exit code None", which tells the user nothing. Wait for the
+        # actual status; the process has already closed its output, so this is
+        # bounded in practice and capped regardless.
+        code: int | None = None
+        if self._proc is not None:
+            try:
+                code = self._proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                code = self._proc.returncode
         raise ServerStartError(f"server exited before becoming ready (exit code {code})", tail)
 
     def wait_ready(self, timeout: float | None = None) -> bool:

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from mcjig.errors import EulaRequired
+from mcjig.errors import EulaRequired, ServerStartError
 from mcjig.providers import LocalProvider
 from mcjig.server import Server, ServerConfig
 
@@ -118,3 +118,24 @@ def test_relative_root_becomes_absolute(
         assert "2 of a max of 5" in server.command("list")
     finally:
         assert server.stop() == 0
+
+
+def test_reports_the_real_exit_code_when_the_server_dies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: the message said "exit code None".
+
+    _pump sets _exited when the child's stdout reaches EOF, which happens a
+    moment before the child is reaped, so proc.returncode was still None. The
+    one number that explains why the boot failed was the one number missing.
+    """
+    script = tmp_path / "dies.py"
+    script.write_text("import sys\nsys.exit(7)\n", encoding="utf-8")
+    config = make_config(tmp_path, monkeypatch, script)
+    server = Server(config).provision()
+
+    with pytest.raises(ServerStartError) as excinfo:
+        server.start()
+    message = str(excinfo.value)
+    assert "exit code 7" in message
+    assert "None" not in message

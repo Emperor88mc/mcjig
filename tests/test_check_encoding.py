@@ -112,3 +112,19 @@ def test_cli_exits_nonzero_on_damage(tmp_path):
     )
     assert result.returncode == 1
     assert "DAMAGED" in result.stderr
+
+
+def test_flags_an_ascii_flattened_dash(checker, tmp_path):
+    """Encoding text as ASCII turns an em dash into '?', which is not mojibake.
+
+    The checks above cannot see it, and it reads like a typo rather than damage,
+    so it needs its own detector.
+    """
+    doc = tmp_path / "notes.md"
+    text = "already have ? a fork\n"
+    assert checker.flattened_dashes(doc, text) == [1]
+    clean = "already have an ordinary dash-free sentence\n"
+    assert checker.flattened_dashes(doc, clean) == []
+    # Only prose: a question mark in source code is not suspicious.
+    code = tmp_path / "x.py"
+    assert checker.flattened_dashes(code, "x = cond ? 1 : 2\n") == []

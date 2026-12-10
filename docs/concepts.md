@@ -82,6 +82,21 @@ So `mcjig` writes it only when you pass `--accept-eula`, and otherwise raises
 `EulaRequired` with the exact path and the exact URL, and stops. This is friction by
 design, and it is the one place where mcjig will not optimise for convenience.
 
+## 5. The thing you test is the thing you installed
+
+`--plugin` copies your jar into `plugins/` before the JVM starts, and prints what it
+copied. Both halves matter.
+
+Copying first, because a plugin present after boot is not loaded: Bukkit scans the
+directory once during startup. Telling you, because the failure mode of a plugin that
+never loaded is identical to the failure mode of a plugin that loaded and did nothing —
+an assertion failing two minutes later with no mention of the plugin at all.
+
+The same reasoning is why `--jar` exists. Testing a patched build means testing the
+patched build, not whatever the version string resolves to from a download API. The
+digest mcjig computes is the one it verifies on read, so the id in the log and the bytes
+in the JVM are the same artifact.
+
 ## Architecture
 
 ```mermaid
