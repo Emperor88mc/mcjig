@@ -51,6 +51,38 @@ Your command gets the server's coordinates in the environment:
 No Docker. No wrapper language. If it can read environment variables, it can use mcjig —
 Java, Rust, Go, Node, a shell script, anything.
 
+## Use it as a GitHub Action
+
+One step instead of a setup dance. The action installs mcjig, a JDK, and caches the
+server jar for you.
+
+```yaml
+- uses: actions/checkout@v4
+- uses: emperor88mc/mcjig@v1
+  with:
+    version: "1.21.11"
+    accept-eula: "true"          # only if you accept https://aka.ms/MinecraftEULA
+    command: ./gradlew integrationTest
+```
+
+| Input | Default | Meaning |
+|---|---|---|
+| `command` | *(required)* | Shell command to run once the server is ready |
+| `version` | newest stable | Minecraft version |
+| `provider` | `paper` | `paper`, `vanilla`, or `local` |
+| `accept-eula` | `false` | Your attestation. mcjig never sets it for you |
+| `java-version` | `21` | JDK to install |
+| `memory` | `1G` | Server heap |
+| `root` | `.mcjig/server` | Working directory |
+| `ready-timeout` | `300` | Seconds to wait for the readiness line |
+| `mcjig-version` | *(source)* | Pin a PyPI version instead of the pinned ref |
+
+Outputs: `address` (`host:port`) and `rcon-port`.
+
+The default installs mcjig from the action's own source at the ref you pinned, so the
+code that runs is exactly what you audited — with no PyPI dependency in between. Pinning
+`@v1` gets you non-breaking updates; pin a full version or SHA if you want it frozen.
+
 ## Install
 
 ```bash

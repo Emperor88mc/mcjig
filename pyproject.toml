@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mcjig"
-version = "0.1.0"
+version = "0.1.1"
 description = "A jig for Minecraft servers: provision, boot, and test a real server from any CI, in any language."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -37,6 +37,7 @@ mcjig = "mcjig.pytest_plugin"
 [project.urls]
 Homepage = "https://github.com/emperor88mc/mcjig"
 Issues = "https://github.com/emperor88mc/mcjig/issues"
+Changelog = "https://github.com/emperor88mc/mcjig/blob/main/CHANGELOG.md"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -56,7 +57,8 @@ exclude_lines = [
   "raise NotImplementedError",
 ]
 # A CLI's argparse wiring and a pytest plugin's option plumbing are covered by
-# the e2e job instead; unit-measuring them buys assertion theatre, not safety.
+# the action self-test and the e2e job instead; unit-measuring them buys
+# assertion theatre, not safety.
 omit = ["src/mcjig/pytest_plugin.py"]
 
 [tool.ruff]

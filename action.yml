@@ -1,0 +1,135 @@
+name: mcjig
+description: Provision, boot, and test a real Minecraft server in CI.
+author: emperor88mc
+branding:
+  icon: box
+  color: green
+
+inputs:
+  version:
+    description: Minecraft version (e.g. 1.21.11). Defaults to the newest stable.
+    required: false
+    default: ""
+  provider:
+    description: "Server flavour: paper, vanilla, or local."
+    required: false
+    default: paper
+  command:
+    description: Shell command to run once the server is ready.
+    required: true
+  accept-eula:
+    description: |
+      Set to "true" only if you accept https://aka.ms/MinecraftEULA on your own
+      behalf. mcjig will not accept it for you; without this the action stops
+      with an explanatory error.
+    required: false
+    default: "false"
+  memory:
+    description: Heap size for the server JVM.
+    required: false
+    default: 1G
+  java-version:
+    description: JDK to install. 1.21.x needs 21+; 26.x needs 25+.
+    required: false
+    default: "21"
+  ready-timeout:
+    description: Seconds to wait for the server's readiness line.
+    required: false
+    default: "300"
+  root:
+    description: |
+      Server working directory. Defaults to .mcjig/server. Set it explicitly to
+      keep worlds between jobs, or to run two independent servers in one job.
+    required: false
+    default: ""
+  mcjig-version:
+    description: |
+      Install this mcjig version from PyPI instead of the action's own source.
+      Empty (the default) uses the source at the ref you pinned, which works
+      before the package is published.
+    required: false
+    default: ""
+
+outputs:
+  address:
+    description: host:port the server is listening on.
+    value: ${{ steps.run.outputs.address }}
+  rcon-port:
+    description: RCON port.
+    value: ${{ steps.run.outputs.rcon-port }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      with:
+        python-version: "3.13"
+
+    - name: Set up Java
+      uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+      with:
+        distribution: temurin
+        java-version: ${{ inputs.java-version }}
+
+    # Server jars are 50-60MB and never change for a given version, so this
+    # cache is the difference between a 60-second job and a 15-second one.
+    - name: Cache Minecraft server jars
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ~/.cache/mcjig
+        key: mcjig-jars-${{ runner.os }}-${{ inputs.provider }}-${{ inputs.version || 'latest' }}
+
+    - name: Install mcjig
+      shell: bash
+      env:
+        INPUT_PACKAGE_VERSION: ${{ inputs.mcjig-version }}
+      run: |
+        set -euo pipefail
+        if [ -n "$INPUT_PACKAGE_VERSION" ]; then
+          # An explicit pin means PyPI, so the run is reproducible by version.
+          pip install "mcjig==$INPUT_PACKAGE_VERSION"
+        else
+          # Install from this action's own directory. That makes the action
+          # work before the package is on PyPI, and guarantees the code that
+          # runs is exactly the code in the ref you pinned — no supply-chain
+          # gap between the action and its implementation.
+          pip install "${{ github.action_path }}"
+        fi
+
+    - name: Run against a real server
+      id: run
+      shell: bash
+      env:
+        INPUT_COMMAND: ${{ inputs.command }}
+        INPUT_ACCEPT_EULA: ${{ inputs.accept-eula }}
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_PROVIDER: ${{ inputs.provider }}
+        INPUT_MEMORY: ${{ inputs.memory }}
+        INPUT_READY_TIMEOUT: ${{ inputs.ready-timeout }}
+        INPUT_ROOT: ${{ inputs.root }}
+      run: |
+        set -euo pipefail
+
+        # Build the argv as an array so nothing in the inputs can be
+        # word-split into the wrong argument position.
+        args=(run --provider "$INPUT_PROVIDER" --memory "$INPUT_MEMORY"
+              --ready-timeout "$INPUT_READY_TIMEOUT")
+
+        if [ -n "$INPUT_VERSION" ]; then
+          args+=(--version "$INPUT_VERSION")
+        fi
+
+        if [ -n "$INPUT_ROOT" ]; then
+          args+=(--root "$INPUT_ROOT")
+        fi
+
+        if [ "$INPUT_ACCEPT_EULA" = "true" ]; then
+          args+=(--accept-eula)
+        else
+          echo "::warning::accept-eula is not set. If the server is not already provisioned, mcjig will stop and explain, because it will not accept the Minecraft EULA on your behalf."
+        fi
+
+        args+=(-- bash -c "$INPUT_COMMAND")
+
+        mcjig "${args[@]}"

@@ -1,0 +1,71 @@
+name: Action self-test
+
+# Proves the thing people actually adopt — the composite action — works.
+# Without this, action.yml is an untested claim that only breaks on someone
+# else's repository, which is the worst place to find out.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "action.yml"
+      - ".github/workflows/action-selftest.yml"
+      - "src/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  action:
+    name: uses ./ against a real server
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # accept-eula: true here is the repository owner accepting Minecraft's
+      # EULA for this repository's own CI. mcjig will not set it otherwise.
+      - name: mcjig
+        id: mcjig
+        uses: ./
+        with:
+          version: "1.21.11"
+          provider: paper
+          accept-eula: "true"
+          memory: 1G
+          ready-timeout: 300
+          command: python examples/ci/e2e_smoke.py
+
+      # Outputs are part of the action's public contract — if they silently
+      # become empty, every workflow that reads them breaks without an error.
+      - name: Outputs are populated
+        run: |
+          echo "address   = ${{ steps.mcjig.outputs.address }}"
+          echo "rcon-port = ${{ steps.mcjig.outputs.rcon-port }}"
+          test -n "${{ steps.mcjig.outputs.address }}"
+          test -n "${{ steps.mcjig.outputs.rcon-port }}"
+
+      # The action must fail loudly, not silently pass, when the EULA is not
+      # accepted. A fresh --root is essential: the step above already wrote
+      # eula=true into .mcjig/server, so reusing that directory would succeed
+      # off the stale file and the test would prove nothing.
+      - name: Refuses without the EULA
+        id: noeula
+        continue-on-error: true
+        uses: ./
+        with:
+          version: "1.21.11"
+          root: .mcjig/refusal
+          command: echo "should not reach here"
+
+      - name: Confirm the refusal
+        run: |
+          if [ "${{ steps.noeula.outcome }}" != "failure" ]; then
+            echo "::error::action should have refused without accept-eula: true"
+            exit 1
+          fi
+          echo "confirmed: refused without EULA acceptance"

@@ -11,15 +11,42 @@ All notable changes to this project are documented here. The format follows
 - Mod deployment path alongside the plugin path
 - Optional Docker-isolated execution mode
 
-## [0.1.0] — 2026-12-10
+## [0.1.1] â€” 2026-12-10
+
+### Added
+- **Composite GitHub Action.** `uses: emperor88mc/mcjig@v1` installs mcjig, a JDK, and
+  caches the server jar, so adoption is one workflow step rather than a setup sequence.
+  It installs from its own source at the pinned ref, which means it works before the
+  package exists on PyPI and the code that runs is exactly the code you pinned.
+- `action.yml` exposes `address` and `rcon-port` outputs, and a `root` input.
+- `examples/ci/e2e_smoke.py` â€” a self-contained end-to-end check that verifies
+  provisioning, boot, readiness, RCON authentication, and a command round trip.
+- `scripts/file_issues.py` files the seeded issues through the REST API when `gh` is
+  absent, so contributing does not require that CLI.
+
+### Fixed
+- **A relative `--root` made the server jar unreachable.** `start()` runs the JVM with
+  `cwd=root`, so a relative root resolved `.mcjig/server/server.jar` *inside*
+  `.mcjig/server` and the JVM died with `Unable to access jarfile` before printing a
+  single log line. `ServerConfig` now resolves `root` to an absolute path. Caught by
+  the end-to-end CI job; local runs all happened to use absolute temp directories.
+- The release workflow no longer depends on PyPI publishing, so a tag produces a GitHub
+  release even before trusted publishing is configured.
+
+### Changed
+- `pytest` runs in CI with `-p no:mcjig`. Loading our own `pytest11` entry point before
+  coverage starts made the whole package count as already imported, so coverage
+  reported ~35% for code the tests clearly exercise. Real figure is 81%.
+
+## [0.1.0] â€” 2026-12-10
 
 First release. Everything here is new.
 
 ### Added
-- `mcjig doctor` — checks Python, Java (including the version a specific Minecraft
+- `mcjig doctor` â€” checks Python, Java (including the version a specific Minecraft
   release requires), cache writability, and provider reachability before you waste time.
-- `mcjig versions`, `resolve`, `provision`, `run` — the full lifecycle from the CLI.
-- `mcjig run -- <command>` — boots a server, injects `MCJIG_HOST`, `MCJIG_PORT`,
+- `mcjig versions`, `resolve`, `provision`, `run` â€” the full lifecycle from the CLI.
+- `mcjig run -- <command>` â€” boots a server, injects `MCJIG_HOST`, `MCJIG_PORT`,
   `MCJIG_RCON_PORT`, `MCJIG_RCON_PASSWORD`, `MCJIG_VERSION`, `MCJIG_PROVIDER` into the
   environment, runs your command, and always tears the server down.
 - Providers: `paper` (PaperMC fill v3), `vanilla` (Mojang piston-meta), `local` (any jar
@@ -46,5 +73,6 @@ First release. Everything here is new.
   build in the best available channel.
 - No Windows-specific CI job yet; the process layer is exercised on Linux and macOS.
 
-[Unreleased]: https://github.com/emperor88mc/mcjig/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/emperor88mc/mcjig/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/emperor88mc/mcjig/releases/tag/v0.1.1
 [0.1.0]: https://github.com/emperor88mc/mcjig/releases/tag/v0.1.0
