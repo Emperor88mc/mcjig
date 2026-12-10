@@ -2,30 +2,51 @@
 """File the seeded issues in docs/issues/ onto the GitHub tracker.
 
     python scripts/file_issues.py --dry-run
-    python scripts/file_issues.py
+    python scripts/file_issues.py                 # uses GITHUB_TOKEN if set, else gh
 
-Requires the `gh` CLI, authenticated. Idempotent by title: an issue whose title
-already exists is skipped, so a partial failure can be re-run safely.
+Two backends, because requiring the `gh` CLI excludes people who do not have it:
 
-This is a convenience, not a requirement — every issue file is also readable and
-pasteable by hand.
+  * REST API  — used when GITHUB_TOKEN is set. Fine-grained tokens need
+                Issues: read+write. Classic tokens need `repo`.
+  * gh CLI    — used when `gh` is on PATH and authenticated.
+
+Idempotent by title: an issue whose title already exists is skipped, so a
+partial failure can be re-run safely.
+
+Every issue file is also readable and pasteable by hand; this script is a
+convenience, not a requirement.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
-import tempfile
+import urllib.error
+import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ISSUES = ROOT / "docs" / "issues"
 
+OWNER = "emperor88mc"
+REPO = "mcjig"
+API = f"https://api.github.com/repos/{OWNER}/{REPO}"
+
 HEADER = re.compile(r"^---\n(?P<fm>.*?)\n---\n(?P<body>.*)$", re.DOTALL)
+
+# Labels the issue files reference. Created if missing.
+LABELS: dict[str, tuple[str, str]] = {
+    "adapter": ("1D76DB", "New server-flavour provider"),
+    "ci": ("BFD4F2", "Continuous integration"),
+    "performance": ("FBCA04", "Speed and resource use"),
+    "needs-triage": ("D4C5F9", "Not yet assessed by a maintainer"),
+}
 
 
 @dataclass
@@ -50,7 +71,7 @@ def parse(path: Path) -> Issue:
         meta[key.strip()] = value.strip()
 
     labels = re.findall(r'"([^"]+)"', meta.get("labels", ""))
-    # Front matter is YAML-ish; strip the quotes a YAML string would not keep.
+    # Front matter is YAML-ish; strip quotes a YAML parser would drop.
     title = meta.get("title", path.stem).strip().strip('"').strip("'")
     difficulty = meta.get("difficulty", "")
     estimate = meta.get("estimate", "")
@@ -67,38 +88,117 @@ def parse(path: Path) -> Issue:
     return Issue(path=path, title=title, labels=labels, body=body)
 
 
-def existing_titles() -> set[str]:
-    proc = subprocess.run(
-        ["gh", "issue", "list", "--state", "all", "--limit", "200", "--json", "title"],
-        capture_output=True,
-        text=True,
-    )
-    if proc.returncode != 0:
-        print(f"warning: could not list existing issues: {proc.stderr.strip()}", file=sys.stderr)
-        return set()
-    return {row["title"] for row in json.loads(proc.stdout or "[]")}
+# -- REST backend ----------------------------------------------------------
 
 
-def create(issue: Issue) -> bool:
-    # Write the body without its front matter to a temp file: passing the source
-    # file directly would publish the YAML header into the issue.
-    with tempfile.NamedTemporaryFile(
-        "w", suffix=".md", delete=False, encoding="utf-8"
-    ) as handle:
-        handle.write(issue.body)
-        body_path = handle.name
-    try:
-        cmd = ["gh", "issue", "create", "--title", issue.title, "--body-file", body_path]
+class Api:
+    def __init__(self, token: str) -> None:
+        self.token = token
+
+    def _request(self, url: str, *, method: str = "GET", payload: dict | None = None):
+        data = json.dumps(payload).encode() if payload is not None else None
+        req = urllib.request.Request(
+            url,
+            data=data,
+            method=method,
+            headers={
+                "Authorization": f"token {self.token}",
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "mcjig-file-issues",
+                **({"Content-Type": "application/json"} if data else {}),
+            },
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            body = resp.read().decode()
+            return json.loads(body) if body.strip() else {}
+
+    def existing_titles(self) -> set[str]:
+        titles: set[str] = set()
+        for page in range(1, 6):
+            rows = self._request(f"{API}/issues?state=all&per_page=100&page={page}")
+            if not isinstance(rows, list) or not rows:
+                break
+            titles |= {row["title"] for row in rows if "pull_request" not in row}
+            if len(rows) < 100:
+                break
+        return titles
+
+    def ensure_labels(self) -> None:
+        for name, (color, description) in LABELS.items():
+            try:
+                self._request(
+                    f"{API}/labels",
+                    method="POST",
+                    payload={"name": name, "color": color, "description": description},
+                )
+                print(f"  label created : {name}")
+            except urllib.error.HTTPError as exc:
+                if exc.code == 422:
+                    print(f"  label exists  : {name}")
+                else:
+                    print(f"  label failed  : {name} ({exc.code})")
+
+    def create(self, issue: Issue) -> bool:
+        try:
+            row = self._request(
+                f"{API}/issues",
+                method="POST",
+                payload={
+                    "title": issue.title,
+                    "body": issue.body,
+                    "labels": issue.labels,
+                },
+            )
+            print(f"  created: {row.get('html_url', '(no url)')}")
+            return True
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode()[:200]
+            print(f"  FAILED {issue.path.name}: {exc.code} {detail}", file=sys.stderr)
+            return False
+
+
+# -- gh backend ------------------------------------------------------------
+
+
+class Gh:
+    def existing_titles(self) -> set[str]:
+        proc = subprocess.run(
+            ["gh", "issue", "list", "--state", "all", "--limit", "200", "--json", "title"],
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            print(f"warning: could not list issues: {proc.stderr.strip()}", file=sys.stderr)
+            return set()
+        return {row["title"] for row in json.loads(proc.stdout or "[]")}
+
+    def ensure_labels(self) -> None:
+        for name, (color, description) in LABELS.items():
+            subprocess.run(
+                ["gh", "label", "create", name, "--color", color, "--description", description],
+                capture_output=True,
+                text=True,
+            )
+
+    def create(self, issue: Issue) -> bool:
+        cmd = ["gh", "issue", "create", "--title", issue.title, "--body", issue.body]
         for label in issue.labels:
             cmd += ["--label", label]
         proc = subprocess.run(cmd, capture_output=True, text=True)
-    finally:
-        Path(body_path).unlink(missing_ok=True)
-    if proc.returncode != 0:
-        print(f"  FAILED {issue.path.name}: {proc.stderr.strip()}", file=sys.stderr)
-        return False
-    print(f"  created: {proc.stdout.strip()}")
-    return True
+        if proc.returncode != 0:
+            print(f"  FAILED {issue.path.name}: {proc.stderr.strip()}", file=sys.stderr)
+            return False
+        print(f"  created: {proc.stdout.strip()}")
+        return True
+
+
+def pick_backend():
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token:
+        return Api(token), "REST API"
+    if shutil.which("gh"):
+        return Gh(), "gh CLI"
+    return None, "none"
 
 
 def main() -> int:
@@ -123,14 +223,28 @@ def main() -> int:
         print("\ndry run: nothing created")
         return 0
 
-    seen = existing_titles()
+    backend, name = pick_backend()
+    if backend is None:
+        print(
+            "no backend available.\n"
+            "  Set GITHUB_TOKEN=... to use the REST API, or install the gh CLI.\n"
+            "  Or open the files in docs/issues/ and paste them by hand.",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"backend: {name}")
+
+    backend.ensure_labels()
+    seen = backend.existing_titles()
+    print(f"existing issues: {len(seen)}")
+
     created = skipped = failed = 0
     for issue in issues:
         if issue.title in seen:
             print(f"  skip (exists): {issue.title}")
             skipped += 1
             continue
-        if create(issue):
+        if backend.create(issue):
             created += 1
         else:
             failed += 1
