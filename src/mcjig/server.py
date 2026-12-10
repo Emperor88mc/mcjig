@@ -1,0 +1,360 @@
+"""Server lifecycle: provision a directory, boot a JVM, wait until it is
+actually ready, hand you RCON, and shut it down without leaving a stray
+process behind.
+
+The readiness signal matters more than it looks. Sleeping for 30 seconds and
+hoping is why integration suites are slow and flaky; Paper prints
+``Done (12.345s)!`` exactly once, and that is a fact you can wait on.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import socket
+import subprocess
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .cache import Cache
+from .errors import EulaRequired, JavaTooOld, RconError, ServerStartError
+from .providers import Build, get_provider
+from .rcon import RconClient
+
+DONE_RE = re.compile(r"Done \((?P<seconds>[0-9.]+)s\)!")
+EULA_RE = re.compile(r"(?i)you need to agree to the eula")
+JAVA_MAJOR_RE = re.compile(r'version "(?P<v>[0-9]+)(?:\.(?P<rest>[0-9._]+))?"')
+
+DEFAULT_PROPERTIES: dict[str, str] = {
+    "online-mode": "false",
+    "enable-rcon": "true",
+    "spawn-protection": "0",
+    "max-players": "5",
+    "view-distance": "4",
+    "simulation-distance": "4",
+    "sync-chunk-writes": "false",
+    # A flat world generates in a fraction of the time and has no terrain
+    # noise to make a test's timing depend on the seed.
+    "level-type": r"minecraft\:flat",
+    "generate-structures": "false",
+}
+
+
+def free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def find_java(explicit: str | None = None) -> str:
+    if explicit:
+        return explicit
+    env = os.environ.get("JAVA_HOME")
+    if env:
+        candidate = Path(env) / "bin" / ("java.exe" if os.name == "nt" else "java")
+        if candidate.exists():
+            return str(candidate)
+    found = shutil.which("java")
+    if not found:
+        raise JavaTooOld(
+            "no Java runtime found. Install a JDK (Temurin 21+ is a safe choice) "
+            "or point JAVA_HOME at one."
+        )
+    return found
+
+
+def java_major(java: str) -> int:
+    try:
+        proc = subprocess.run(
+            [java, "-version"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except OSError as exc:
+        raise JavaTooOld(f"could not run {java}: {exc}") from exc
+    blob = f"{proc.stderr}\n{proc.stdout}"
+    m = JAVA_MAJOR_RE.search(blob)
+    if not m:
+        raise JavaTooOld(f"could not determine the Java version from: {blob.strip()}")
+    major = int(m.group("v"))
+    # 1.8.0_301 -> 8
+    if major == 1 and m.group("rest"):
+        return int(m.group("rest").split(".")[0])
+    return major
+
+
+@dataclass
+class ServerConfig:
+    """Everything that shapes one server instance."""
+
+    build: Build
+    root: Path
+    memory: str = "1G"
+    port: int | None = None
+    rcon_port: int | None = None
+    rcon_password: str = "mcjig"
+    accept_eula: bool = False
+    java: str | None = None
+    properties: dict[str, str] = field(default_factory=dict)
+    plugins: list[Path] = field(default_factory=list)
+    extra_args: list[str] = field(default_factory=list)
+    ready_timeout: float = 240.0
+    stop_timeout: float = 30.0
+    #: Override the JVM argv entirely — for custom flags, wrapper scripts, or
+    #: a non-JVM server. When set, Java checks are skipped and this argv is
+    #: executed as-is.
+    launch_command: list[str] | None = None
+
+
+class Server:
+    def __init__(self, config: ServerConfig) -> None:
+        self.config = config
+        self.port = config.port or free_port()
+        self.rcon_port = config.rcon_port or free_port()
+        self.logs: deque[str] = deque(maxlen=4000)
+        self._proc: subprocess.Popen[str] | None = None
+        self._ready = threading.Event()
+        self._exited = threading.Event()
+        self._reader: threading.Thread | None = None
+        self.boot_seconds: float | None = None
+
+    # -- provisioning ------------------------------------------------------
+    @property
+    def jar(self) -> Path:
+        return self.config.root / "server.jar"
+
+    @property
+    def eula_path(self) -> Path:
+        return self.config.root / "eula.txt"
+
+    def provision(self) -> Server:
+        root = self.config.root
+        root.mkdir(parents=True, exist_ok=True)
+
+        artifact = self.config.build.artifact
+        cache = Cache()
+        if artifact.local_path is not None:
+            source = Path(artifact.local_path)
+        else:
+            source = cache.fetch(
+                artifact.url,
+                artifact.name,
+                sha256=artifact.sha256,
+                sha1=artifact.sha1,
+            )
+        if self.jar.exists() and self.jar.stat().st_size == source.stat().st_size:
+            pass  # already provisioned; keep it, it is content-addressed upstream
+        else:
+            shutil.copyfile(source, self.jar)
+
+        if self.config.accept_eula:
+            self._write_eula(True)
+
+        props = dict(DEFAULT_PROPERTIES)
+        props.update(
+            {
+                "server-port": str(self.port),
+                "rcon.port": str(self.rcon_port),
+                "rcon.password": self.config.rcon_password,
+            }
+        )
+        props.update(self.config.properties)
+        self._write_properties(props)
+
+        if self.config.plugins:
+            plugin_dir = root / "plugins"
+            plugin_dir.mkdir(exist_ok=True)
+            for plugin in self.config.plugins:
+                shutil.copyfile(plugin, plugin_dir / Path(plugin).name)
+        return self
+
+    def _write_eula(self, accepted: bool) -> None:
+        self.eula_path.write_text(
+            "# Written by mcjig. The flag below is only set when the operator\n"
+            "# passed --accept-eula, i.e. accepted https://aka.ms/MinecraftEULA\n"
+            "# on their own behalf. mcjig does not accept licences for you.\n"
+            f"eula={'true' if accepted else 'false'}\n",
+            encoding="utf-8",
+        )
+
+    def _write_properties(self, props: dict[str, str]) -> None:
+        lines = ["# Generated by mcjig. Edit mcjig's config, not this file."]
+        lines += [f"{k}={v}" for k, v in sorted(props.items())]
+        (self.config.root / "server.properties").write_text(
+            "\n".join(lines) + "\n", encoding="utf-8"
+        )
+
+    # -- lifecycle ---------------------------------------------------------
+    def _check_eula(self) -> None:
+        if self.config.accept_eula:
+            self._write_eula(True)
+            return
+        text = (
+            self.eula_path.read_text(encoding="utf-8", errors="replace")
+            if self.eula_path.exists()
+            else ""
+        )
+        if "eula=true" in text.replace(" ", "").lower():
+            return
+        raise EulaRequired(str(self.eula_path))
+
+    def _check_java(self) -> None:
+        java = find_java(self.config.java)
+        major = java_major(java)
+        required = self.required_java()
+        if required and major < required:
+            raise JavaTooOld(
+                f"Minecraft {self.config.build.version} needs Java {required}+, "
+                f"but {java} is Java {major}. Install a newer JDK or set JAVA_HOME."
+            )
+
+    def required_java(self) -> int | None:
+        try:
+            return get_provider(self.config.build.provider).required_java(self.config.build.version)
+        except Exception:
+            return None
+
+    def start(self) -> Server:
+        self._check_eula()
+        if self.config.launch_command:
+            cmd = list(self.config.launch_command)
+        else:
+            self._check_java()
+            java = find_java(self.config.java)
+            cmd = [
+                java,
+                f"-Xmx{self.config.memory}",
+                f"-Xms{self.config.memory}",
+                "-jar",
+                str(self.jar),
+                "nogui",
+                *self.config.extra_args,
+            ]
+        self.logs.clear()
+        self._ready.clear()
+        self._exited.clear()
+
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        self._proc = subprocess.Popen(
+            cmd,
+            cwd=str(self.config.root),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+            creationflags=creationflags,
+        )
+        self._reader = threading.Thread(target=self._pump, name="mcjig-log", daemon=True)
+        self._reader.start()
+
+        deadline = time.monotonic() + self.config.ready_timeout
+        while time.monotonic() < deadline:
+            if self._ready.wait(timeout=0.2):
+                self.boot_seconds = self._elapsed
+                return self
+            if self._exited.is_set():
+                self._raise_from_logs()
+        self.stop(force=True)
+        raise ServerStartError(
+            f"server did not become ready within {self.config.ready_timeout:.0f}s",
+            list(self.logs),
+        )
+
+    _elapsed: float = 0.0
+
+    def _pump(self) -> None:
+        assert self._proc is not None and self._proc.stdout is not None
+        for line in self._proc.stdout:
+            line = line.rstrip("\n")
+            self.logs.append(line)
+            if EULA_RE.search(line):
+                self._exited.set()
+            m = DONE_RE.search(line)
+            if m:
+                self._elapsed = float(m.group("seconds"))
+                self._ready.set()
+        self._exited.set()
+
+    def _raise_from_logs(self) -> None:
+        tail = list(self.logs)
+        if any(EULA_RE.search(line) for line in tail):
+            raise EulaRequired(str(self.eula_path))
+        code = self._proc.returncode if self._proc else None
+        raise ServerStartError(f"server exited before becoming ready (exit code {code})", tail)
+
+    def wait_ready(self, timeout: float | None = None) -> bool:
+        return self._ready.wait(
+            timeout=timeout if timeout is not None else self.config.ready_timeout
+        )
+
+    # -- interaction -------------------------------------------------------
+    def rcon(self, *, timeout: float = 15.0) -> RconClient:
+        deadline = time.monotonic() + timeout
+        last: Exception | None = None
+        while time.monotonic() < deadline:
+            try:
+                return RconClient(
+                    "127.0.0.1", self.rcon_port, self.config.rcon_password, timeout=10.0
+                ).connect()
+            except RconError as exc:
+                last = exc
+                time.sleep(0.25)
+        raise RconError(f"RCON did not become available on port {self.rcon_port}: {last}")
+
+    def command(self, cmd: str) -> str:
+        with self.rcon() as client:
+            return client.command(cmd)
+
+    # -- shutdown ----------------------------------------------------------
+    def stop(self, *, force: bool = False) -> int | None:
+        proc = self._proc
+        if proc is None:
+            return None
+        if proc.poll() is not None:
+            return proc.returncode
+        if not force:
+            try:
+                with self.rcon(timeout=5.0) as client:
+                    client.command("stop")
+            except RconError:
+                try:
+                    if proc.stdin:
+                        proc.stdin.write("stop\n")
+                        proc.stdin.flush()
+                except OSError:
+                    pass
+        try:
+            proc.wait(timeout=self.config.stop_timeout if not force else 10)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=10)
+        if self._reader is not None:
+            self._reader.join(timeout=5)
+        return proc.returncode
+
+    def __enter__(self) -> Server:
+        return self.start()
+
+    def __exit__(self, *exc: object) -> None:
+        self.stop()
+
+    @property
+    def address(self) -> str:
+        return f"127.0.0.1:{self.port}"
+
+    def log_tail(self, n: int = 40) -> list[str]:
+        return list(self.logs)[-n:]
