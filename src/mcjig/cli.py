@@ -174,6 +174,7 @@ def cmd_provision(args: argparse.Namespace) -> int:
         accept_eula=args.accept_eula,
         memory=args.memory,
         plugins=[Path(p) for p in args.plugin],
+        adopt=args.adopt,
     )
     server = Server(config).provision()
     print(f"provisioned {build.provider} {build.version} build {build.build} into {config.root}")
@@ -200,6 +201,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         plugins=[Path(p) for p in args.plugin],
         properties=dict(args.property or []),
         ready_timeout=args.ready_timeout,
+        adopt=args.adopt,
     )
     server = Server(config).provision()
     if config.plugins:
@@ -295,6 +297,11 @@ def build_parser() -> argparse.ArgumentParser:
     pro.add_argument("--plugin", action="append", default=[])
     pro.add_argument("--accept-eula", action="store_true")
     pro.add_argument("--allow-alpha", action="store_true")
+    pro.add_argument(
+        "--adopt",
+        action="store_true",
+        help="take over an existing directory that mcjig did not create",
+    )
     pro.set_defaults(func=cmd_provision)
 
     run = sub.add_parser("run", help="boot a server, run a command, tear it down")
@@ -307,6 +314,11 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--allow-alpha", action="store_true")
     run.add_argument("--ready-timeout", type=float, default=240.0)
     run.add_argument("--cwd", default=None)
+    run.add_argument(
+        "--adopt",
+        action="store_true",
+        help="take over an existing directory that mcjig did not create",
+    )
     run.add_argument(
         "--report-json",
         default=None,

@@ -55,6 +55,18 @@ class RconAuthError(RconError):
     """RCON rejected the password."""
 
 
+class DirectoryNotOwned(McJigError):
+    """The --root directory exists but mcjig did not create it."""
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        super().__init__(
+            f"{path} is not empty and has no .mcjig-created marker.\n"
+            "  mcjig would overwrite server.properties and eula.txt in it.\n"
+            "  Use a different --root, or pass --adopt to take it over."
+        )
+
+
 class ServerStartError(McJigError):
     """The server exited or timed out before becoming ready."""
 
