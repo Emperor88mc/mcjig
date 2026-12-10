@@ -5,7 +5,7 @@ Five minutes from nothing to a plugin test against a real server.
 ## 1. Check your machine
 
 ```bash
-pip install mcjig
+pip install "git+https://github.com/emperor88mc/mcjig@v0.1.2"
 mcjig doctor
 ```
 
@@ -91,7 +91,7 @@ Options: `--mcjig-provider`, `--mcjig-memory`, `--mcjig-root`.
   with:
     distribution: temurin
     java-version: '21'
-- run: pip install mcjig pytest
+- run: pip install "git+https://github.com/emperor88mc/mcjig@v0.1.2" pytest
 - run: mcjig run --accept-eula -- pytest -q
 ```
 

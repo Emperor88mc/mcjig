@@ -7,10 +7,9 @@
 Provision, boot, and test a *real* server from CI — in any language, with no Docker required.
 
 [![CI](https://github.com/emperor88mc/mcjig/actions/workflows/ci.yml/badge.svg)](https://github.com/emperor88mc/mcjig/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/mcjig.svg)](https://pypi.org/project/mcjig/)
-[![Python](https://img.shields.io/pypi/pyversions/mcjig.svg)](https://pypi.org/project/mcjig/)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/emperor88mc/mcjig/badge)](https://securityscorecards.dev/viewer/?uri=github.com/emperor88mc/mcjig)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
+[![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen.svg)](pyproject.toml)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 </div>
 
@@ -86,8 +85,15 @@ code that runs is exactly what you audited — with no PyPI dependency in betwee
 ## Install
 
 ```bash
-pip install mcjig
+pip install "git+https://github.com/emperor88mc/mcjig@v0.1.2"
 ```
+
+That is the install that works today. A PyPI release is blocked on trusted-publisher setup
+at pypi.org, so `pip install mcjig` returns `No matching distribution found` until it lands;
+the badge row above deliberately claims nothing about PyPI until then.
+
+No dependencies, so the install is the package and nothing else. `python -m mcjig` works
+the same as the `mcjig` command if the console script is not on your PATH.
 
 You need a JDK. Minecraft 1.21.x requires Java 21+; newer versions require Java 25+.
 `mcjig doctor` tells you what you have and what a given version needs.

@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+import mcjig
 from mcjig import cli, providers
 from mcjig.errors import McJigError
 from mcjig.providers import LocalProvider
@@ -316,3 +317,18 @@ def test_report_json_survives_a_failing_command(
 
 def ps_python() -> str:
     return sys.executable
+
+
+def test_python_dash_m_works(capsys: pytest.CaptureFixture[str]) -> None:
+    """`python -m mcjig` must work as well as the console script.
+
+    It is the fallback people reach for when the shim is not on PATH. Without
+    __main__.py the error is "No module named mcjig.__main__", which reads like
+    a broken install rather than a missing entry point.
+    """
+    from mcjig.__main__ import main as module_main
+
+    with pytest.raises(SystemExit) as excinfo:
+        module_main(["--version"])
+    assert excinfo.value.code == 0
+    assert mcjig.__version__ in capsys.readouterr().out
