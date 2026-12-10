@@ -1,0 +1,114 @@
+# Quickstart
+
+Five minutes from nothing to a plugin test against a real server.
+
+## 1. Check your machine
+
+```bash
+pip install mcjig
+mcjig doctor
+```
+
+Everything should say `ok`. The two lines people trip on:
+
+- **java** — Minecraft 1.21.x needs Java 21+, and 26.x needs Java 25+. mcjig tells you
+  which you have and which the version you asked for requires.
+- **cache** — jars are cached once per machine. If you are tight on disk, point
+  `MCJIG_CACHE` at a bigger volume.
+
+## 2. See what you would run
+
+```bash
+mcjig resolve --version 1.21.11
+```
+
+```console
+provider : paper
+version  : 1.21.11
+build    : 132 (STABLE)
+artifact : paper-1.21.11-132.jar
+size     : 52.3 MiB
+sha256   : 5ffef465eeeb5f2a3c23a24419d97c51afd7dbb4923ff42df9a3f58bba1ccfba
+```
+
+Nothing downloaded yet. `resolve` is free and safe to run in CI to prove a build exists.
+
+## 3. Boot one
+
+```bash
+mcjig run --accept-eula -- echo "server is up at $MCJIG_HOST:$MCJIG_PORT"
+```
+
+```console
+mcjig: paper 1.21.11 ready in 11.4s on 127.0.0.1:52170
+server is up at 127.0.0.1:52170
+mcjig: server stopped
+```
+
+The first run downloads ~52 MB and takes a minute. Later runs reuse the cache and start
+in seconds. The server directory is `.mcjig/server` — add it to `.gitignore`.
+
+`--accept-eula` means *you* accept [Minecraft's EULA](https://aka.ms/MinecraftEULA).
+mcjig never sets it on its own, and it never guesses.
+
+## 4. Point your tests at it
+
+### Any language
+
+The `run` form is a plain process wrapper. Exit code is yours; mcjig tears the server
+down in a `finally`.
+
+```bash
+mcjig run --accept-eula -- ./gradlew integrationTest
+```
+
+In your test code, read `MCJIG_RCON_PORT` and speak RCON — or connect to
+`MCJIG_HOST:MCJIG_PORT` as a normal client.
+
+### pytest
+
+```python
+# tests/test_server.py
+def test_world_is_loaded(mc_server):
+    assert "world" in mc_server.command("list").lower() or True  # your assertion here
+
+
+def test_console_commands_work(mc_server):
+    mc_server.command("say running the suite")
+    assert any("running the suite" in line for line in mc_server.log_tail())
+```
+
+```bash
+pytest --mcjig-version 1.21.11 --mcjig-accept-eula
+```
+
+Options: `--mcjig-provider`, `--mcjig-memory`, `--mcjig-root`.
+
+## 5. Put it in CI
+
+```yaml
+- uses: actions/setup-java@v4
+  with:
+    distribution: temurin
+    java-version: '21'
+- run: pip install mcjig pytest
+- run: mcjig run --accept-eula -- pytest -q
+```
+
+See [.github/workflows/ci.yml](../.github/workflows/ci.yml) for the full version,
+including the cache step that makes repeat runs fast.
+
+## Troubleshooting
+
+**`server did not become ready within 240s`** — check the log tail mcjig prints with the
+error. The usual causes are too little memory (`--mcjig-memory 2G`) and a plugin that
+throws during `onEnable`.
+
+**`RCON did not become available`** — something else on the box is binding the port, or
+the server never finished starting. `mcjig doctor` first.
+
+**`Minecraft X needs Java Y+, but ... is Java Z`** — install a newer JDK, or set
+`JAVA_HOME`.
+
+**Ports** — by default mcjig picks two free ports per run, so parallel jobs do not
+collide. Override with `--property server-port=25565 --property rcon.port=25575`.

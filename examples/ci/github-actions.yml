@@ -1,0 +1,45 @@
+# Copy this into .github/workflows/ and adjust the paths.
+#
+# The cache step is the difference between a 60-second job and a 15-second one:
+# server jars are 50-60 MB and never change for a given version.
+
+name: plugin integration tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"   # match what your target Minecraft version needs
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Cache Minecraft server jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/mcjig
+          key: mcjig-jars-${{ runner.os }}-v1
+
+      - name: Install mcjig
+        run: pip install mcjig
+
+      # Fail fast, and for free: no download happens in this step.
+      - name: Verify the Minecraft version resolves
+        run: mcjig resolve --version 1.21.11
+
+      - name: Integration tests against a real server
+        run: mcjig run --accept-eula --version 1.21.11 -- ./gradlew integrationTest
+
+      # Any language works — the command just has to read the env vars.
+      # - run: mcjig run --accept-eula -- cargo test --test integration
+      # - run: mcjig run --accept-eula -- npm run test:integration

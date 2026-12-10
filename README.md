@@ -1,0 +1,165 @@
+<div align="center">
+
+# mcjig
+
+**A jig for Minecraft servers.**
+
+Provision, boot, and test a *real* server from CI — in any language, with no Docker required.
+
+[![CI](https://github.com/emperor88mc/mcjig/actions/workflows/ci.yml/badge.svg)](https://github.com/emperor88mc/mcjig/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/mcjig.svg)](https://pypi.org/project/mcjig/)
+[![Python](https://img.shields.io/pypi/pyversions/mcjig.svg)](https://pypi.org/project/mcjig/)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/emperor88mc/mcjig/badge)](https://securityscorecards.dev/viewer/?uri=github.com/emperor88mc/mcjig)
+
+</div>
+
+---
+
+## The problem
+
+Minecraft plugins and mods break in ways unit tests cannot see. MockBukkit mocks the
+Bukkit API, so it is structurally blind to NMS internals, packet handling, and anything
+that only exists once a world is actually loaded — and its unimplemented methods
+[skip tests silently by default](https://github.com/MockBukkit/MockBukkit/issues/1668),
+so a green run can hide a broken plugin.
+
+The usual answer is a hand-rolled CI script that starts a server, sleeps 30 seconds, hopes,
+and leaves an orphaned JVM behind when the job is cancelled. People have been
+[asking for something better for years](https://www.spigotmc.org/threads/enterprise-level-plugins-di-lifecycle-management-config-mapping-ci-unit-and-integration-tests.332442/).
+
+`mcjig` is that something better. One command, a real server, a real readiness signal,
+clean teardown.
+
+## 30 seconds
+
+```console
+$ mcjig run --accept-eula -- ./run-my-tests.sh
+mcjig: paper 1.21.11 ready in 11.4s on 127.0.0.1:52170
+... your tests, talking to a real server ...
+mcjig: server stopped
+```
+
+Your command gets the server's coordinates in the environment:
+
+| Variable | Meaning |
+|---|---|
+| `MCJIG_HOST` / `MCJIG_PORT` | game address |
+| `MCJIG_RCON_PORT` / `MCJIG_RCON_PASSWORD` | RCON, already enabled |
+| `MCJIG_VERSION` / `MCJIG_PROVIDER` | what you are running against |
+
+No Docker. No wrapper language. If it can read environment variables, it can use mcjig —
+Java, Rust, Go, Node, a shell script, anything.
+
+## Install
+
+```bash
+pip install mcjig
+```
+
+You need a JDK. Minecraft 1.21.x requires Java 21+; newer versions require Java 25+.
+`mcjig doctor` tells you what you have and what a given version needs.
+
+```console
+$ mcjig doctor --version 1.21.11
+[ok  ] python                 3.13
+[ok  ] java                   22 (C:\Program Files\...\java.EXE)
+[ok  ] cache                  C:\Users\you\AppData\Local\mcjig (263.6 GiB free)
+[ok  ] provider:paper         71 versions reachable
+[ok  ] provider:vanilla       104 versions reachable
+[ok  ] resolve                paper 1.21.11 build 132 (STABLE)
+[ok  ] java for version       1.21.11 needs Java 21+, you have 22
+
+ready
+```
+
+## Use it from pytest
+
+```python
+def test_my_plugin_registers_its_command(mc_server):
+    mc_server.command("say hello")          # real console command, real server
+    assert "hello" in "\n".join(mc_server.log_tail())
+```
+
+```bash
+pytest --mcjig-version 1.21.11 --mcjig-accept-eula
+```
+
+The fixture is session-scoped: one boot serves the whole suite, because boot time is the
+expensive part and a per-test server is a per-test minute.
+
+## Use it as a library
+
+```python
+from mcjig.providers import get_provider
+from mcjig.server import Server, ServerConfig
+
+build = get_provider("paper").resolve("1.21.11")
+server = Server(ServerConfig(build=build, root=".mcjig/server", accept_eula=True))
+server.provision()
+server.start()
+try:
+    print(server.command("list"))
+finally:
+    server.stop()
+```
+
+## Why not just mock?
+
+| | MockBukkit | docker-minecraft-server | **mcjig** |
+|---|---|---|---|
+| Real server behaviour (NMS, packets, save/load) | ✗ mocked | ✓ | ✓ |
+| No Docker required | ✓ | ✗ | ✓ |
+| Readiness is an event, not a sleep | — | — | ✓ (`Done (12.3s)!`) |
+| Digest-verified artifacts | — | partial | ✓ SHA-256/SHA-1 |
+| Usable from a non-JVM test suite | ✗ | — | ✓ |
+| Plugin deployed and loaded for you | ✓ | manual | ✓ |
+| Clean teardown on failure/cancel | — | — | ✓ |
+
+They are complements, not rivals: mock for the 90% of logic that is pure, jig the 10%
+where the server is the thing under test.
+
+## What it refuses to do
+
+- **Accept the EULA for you.** `eula=true` is your attestation, not mcjig's. Pass
+  `--accept-eula` if you have accepted [the EULA](https://aka.ms/MinecraftEULA) yourself.
+- **Run unverified jars.** Every artifact is checked against a published digest before
+  it is used, and re-checked on every cache hit.
+- **Ship game assets.** mcjig downloads server software from official sources at runtime;
+  it distributes none of it.
+
+## Supported providers
+
+| Provider | Status | Notes |
+|---|---|---|
+| `paper` | ✅ stable | PaperMC [fill v3 API](https://fill.papermc.io/v3/projects/paper) |
+| `vanilla` | ✅ stable | Mojang piston-meta manifest |
+| `local` | ✅ stable | any jar you already have — forks, custom builds |
+| `fabric` | 🔜 [wanted](https://github.com/emperor88mc/mcjig/issues?q=label%3Aadapter) | needs a loader installer |
+| `neoforge` | 🔜 [wanted](https://github.com/emperor88mc/mcjig/issues?q=label%3Aadapter) | needs an installer |
+| `folia` | 🔜 wanted | fork detection differs |
+
+Adding a provider is a self-contained ~120-line adapter. See
+[docs/adapter-authoring.md](docs/adapter-authoring.md).
+
+## Documentation
+
+- [Quickstart](docs/quickstart.md)
+- [Concepts](docs/concepts.md) — why readiness, caching, and adapters work the way they do
+- [Writing a provider adapter](docs/adapter-authoring.md) — the best first contribution
+- [FAQ](docs/faq.md)
+- [Architecture](docs/concepts.md#architecture)
+
+## Contributing
+
+Contributions are genuinely welcome, and the codebase is arranged so that small,
+independent contributions are possible. [CONTRIBUTING.md](CONTRIBUTING.md) has the
+contributor ladder — what each level requires, and how to climb it.
+
+New to the project? Look for
+[`good first issue`](https://github.com/emperor88mc/mcjig/labels/good%20first%20issue).
+
+## License
+
+[Apache-2.0](LICENSE). Not affiliated with Mojang, Microsoft, PaperMC, or the Bukkit
+project. "Minecraft" is a trademark of Mojang Synergies AB.
