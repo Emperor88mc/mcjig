@@ -34,8 +34,8 @@ matter.
 | [06](06-provision-idempotent.md) | perf: `provision` writes on every run | `good first issue` | 1–2 h |
 | [07](07-mod-directory.md) | feat: deploy mods, not just plugins | `help wanted` | 3–4 h |
 | [08](08-pin-build.md) | feat: pin an exact Paper build | `good first issue` | 1–2 h |
-| [09](09-keep-world.md) | feat: `--keep-world` | `good first issue` | 2 h |
-| [10](10-failure-diagnosis.md) | feat: diagnose plugin crashes | `good first issue` | 2–3 h |
+| [09](09-adopt-root.md) | fix: refuse to take over a foreign directory | `good first issue` | 2 h |
+| [10](10-plugin-diagnosis.md) | feat: diagnose why a plugin failed to load | `good first issue` | 2–3 h |
 | [11](11-structured-logs.md) | feat: structured log capture | `help wanted` | 3 h |
 | [12](12-port-race.md) | fix: `free_port()` is racy | `good first issue` | 2–3 h |
 
