@@ -1,0 +1,20 @@
+# Normalise line endings so a Windows contributor and a Linux CI runner produce
+# identical bytes. Without this, every file shows as modified on the other platform.
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF so they run where they are meant to run.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Shell scripts must stay LF or they fail to execute on Linux with a confusing
+# "bad interpreter" error.
+*.sh text eol=lf
+
+# Binaries — never touch.
+*.jar binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
