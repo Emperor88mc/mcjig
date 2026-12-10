@@ -42,3 +42,6 @@ cache/
 libraries/
 versions/
 bundler/
+
+# Temporary commit-message files (PowerShell has no heredocs).
+.gitmsg.tmp
