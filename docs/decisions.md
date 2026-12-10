@@ -102,3 +102,22 @@ it is the one place where convenience is the wrong optimisation.
 
 **Cost accepted:** every CI snippet has one extra flag, and some users will be annoyed by
 it before they are grateful for it.
+
+## 2026-12-10 - Scorecard retired, not fixed
+
+**Chose:** remove the Scorecard workflow and keep the file in `docs/archive/` with the
+reason attached.
+
+**Rejected:** leaving it red, or marking it `continue-on-error`.
+
+**Why:** it has never once run. The failure is in the first step, before any of our code:
+GitHub pulls `gcr.io/openssf/scorecard-action:v2.4.0` from Google's registry, and that
+registry answers `This API method requires billing to be enabled` for OpenSSF's own
+project. There is no version bump, pin, or permission that changes an upstream billing
+record. `continue-on-error` was the tempting option and the wrong one: it would also
+suppress a genuine scorecard failure later, which is the only thing the job exists to
+report.
+
+**Cost accepted:** no automated supply-chain score in CI. The public scorecard still
+updates weekly at `securityscorecards.dev`, and `docs/archive/scorecard.yml.disabled`
+says exactly what to try before re-enabling.

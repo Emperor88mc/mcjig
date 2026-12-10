@@ -1,3 +1,14 @@
+# Disabled 2026-12-10. See docs/decisions.md, "Scorecard retired".
+#
+# The action itself is fine; the image it runs is not reachable. Google's
+# registry refuses anonymous pulls for OpenSSF's project ("This API method
+# requires billing to be enabled"), so the container pull fails before any
+# step of ours runs. Nothing in this repository can fix that, and a red X on
+# every commit for someone else's billing problem is worse than no check.
+#
+# Re-enable by moving this file back to .github/workflows/ once
+# `docker pull gcr.io/openssf/scorecard-action:v2.4.0` succeeds.
+
 name: Scorecard
 
 on:
