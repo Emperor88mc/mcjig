@@ -1,0 +1,14 @@
+{
+  "downloads": {
+    "server": {
+      "sha1": "3421d558ac681505722d22bead7ce1d317265e54",
+      "size": 64186880,
+      "url": "https://piston-data.mojang.com/v1/objects/3421d558ac681505722d22bead7ce1d317265e54/server.jar"
+    }
+  },
+  "javaVersion": {
+    "component": "java-runtime-epsilon",
+    "majorVersion": 25
+  },
+  "id": "26.4.1-rc-1"
+}
