@@ -158,8 +158,12 @@ def test_my_plugin_registers_its_command(mc_server):
 ```
 
 ```bash
-pytest --mcjig-version 1.21.11 --mcjig-accept-eula
+pytest --mcjig-version 1.21.11 --mcjig-accept-eula \
+       --mcjig-plugin build/libs/myplugin.jar
 ```
+
+`--mcjig-plugin` stages a jar into `plugins/` before boot, so the fixture tests the plugin you
+just built rather than a server that happens to be empty. Repeat it for several jars.
 
 The fixture is session-scoped: one boot serves the whole suite, because boot time is the
 expensive part and a per-test server is a per-test minute.
@@ -194,6 +198,8 @@ finally:
 
 They are complements, not rivals: mock for the 90% of logic that is pure, jig the 10%
 where the server is the thing under test.
+
+See it rather than take our word for it: [examples/mockbukkit-blindspot](examples/mockbukkit-blindspot) is a plugin whose off-thread write passes a MockBukkit test and dies on a real server, with both halves runnable.
 
 ## What it refuses to do
 

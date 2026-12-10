@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mcjig"
-version = "0.1.3"
+version = "0.1.4"
 description = "A jig for Minecraft servers: provision, boot, and test a real server from any CI, in any language."
 readme = "README.md"
 requires-python = ">=3.10"

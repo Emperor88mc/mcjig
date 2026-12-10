@@ -1,0 +1,9 @@
+name: BlindspotDemo
+version: 0.1.0
+main: dev.mcjig.blindspot.BlindspotPlugin
+api-version: '1.21'
+description: A plugin with a bug MockBukkit cannot see.
+commands:
+  blindspot:
+    description: Schedules an off-thread block placement, or reports the block state.
+    usage: /blindspot [check]

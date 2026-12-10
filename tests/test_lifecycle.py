@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import socket
 import sys
 from pathlib import Path
 
@@ -7,7 +8,7 @@ import pytest
 
 from mcjig.errors import EulaRequired, ServerStartError
 from mcjig.providers import LocalProvider
-from mcjig.server import Server, ServerConfig
+from mcjig.server import Server, ServerConfig, free_port
 
 PASSWORD = "test-password"
 
@@ -94,6 +95,91 @@ def test_stop_is_idempotent(
     server.start()
     assert server.stop() == 0
     assert server.stop() == 0
+
+
+@pytest.fixture
+def bind_game_port(tmp_path: Path, fake_server_script: Path) -> Path:
+    launcher = tmp_path / "bind_game_port.py"
+    launcher.write_text(
+        "import runpy, socket\n"
+        "from pathlib import Path\n"
+        "port = next(line.split('=', 1)[1] for line in "
+        "Path('server.properties').read_text().splitlines() if line.startswith('server-port='))\n"
+        "with socket.socket() as game:\n"
+        "    try:\n"
+        "        game.bind(('127.0.0.1', int(port)))\n"
+        "    except OSError as error:\n"
+        "        print('FAILED TO BIND TO PORT!', error, flush=True)\n"
+        "        raise SystemExit(1) from error\n"
+        f"runpy.run_path({str(fake_server_script)!r}, run_name='__main__')\n",
+        encoding="utf-8",
+    )
+    return launcher
+
+
+def test_automatic_port_is_replaced_after_a_bind_collision(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bind_game_port: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    config = make_config(tmp_path, monkeypatch, bind_game_port)
+    with socket.socket() as occupant:
+        occupant.bind(("127.0.0.1", 0))
+        occupant.listen(1)
+        occupied_port = occupant.getsockname()[1]
+        allocations = iter([occupied_port])
+        monkeypatch.setattr(
+            "mcjig.server.free_port", lambda: next(allocations, None) or free_port()
+        )
+        server = Server(config).provision()
+        assert server.port == occupied_port
+        try:
+            server.start()
+            assert server.port != occupied_port
+            assert f"server-port={server.port}" in (config.root / "server.properties").read_text(
+                encoding="utf-8"
+            )
+            assert f"retrying after a port conflict on game port {occupied_port}" in caplog.text
+            assert "2 of a max of 5" in server.command("list")
+        finally:
+            server.stop()
+
+
+def test_fixed_ports_are_reported_when_the_listener_cannot_bind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bind_game_port: Path
+) -> None:
+    config = make_config(tmp_path, monkeypatch, bind_game_port)
+    with socket.socket() as occupant:
+        occupant.bind(("127.0.0.1", 0))
+        occupant.listen(1)
+        config.port = occupant.getsockname()[1]
+        config.rcon_port = free_port()
+        server = Server(config).provision()
+        with pytest.raises(ServerStartError) as failure:
+            server.start()
+        assert f"game port {config.port}" in str(failure.value)
+        assert f"RCON port {config.rcon_port}" in str(failure.value)
+        assert "another process" in str(failure.value)
+
+
+def test_port_retries_stop_at_the_configured_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    launcher = tmp_path / "always_busy.py"
+    launcher.write_text("print('Address already in use')\nraise SystemExit(1)\n", encoding="utf-8")
+    config = make_config(tmp_path, monkeypatch, launcher)
+    config.bind_attempts = 2
+    monkeypatch.setattr("mcjig.server.free_port", iter([20001, 20002, 20003, 20004]).__next__)
+    server = Server(config).provision()
+
+    with pytest.raises(ServerStartError) as failure:
+        server.start()
+
+    assert "game port 20001, RCON port 20002" in str(failure.value)
+    assert "game port 20003, RCON port 20004" in str(failure.value)
+    assert caplog.text.count("retrying after a port conflict") == 1
+    assert server.stop() == 1
 
 
 def test_relative_root_becomes_absolute(

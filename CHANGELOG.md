@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 Nothing yet.
 
+## [0.1.4] - 2026-12-10
+
+### Added
+- **`--mcjig-plugin JAR` on the pytest fixture** (repeatable). The fixture could boot a server but
+  not load the plugin under test, so the documented pytest path was useless to plugin authors even
+  though `mcjig run --plugin` and the library API both supported it. Jars are staged into
+  `plugins/` before boot.
+
 ## [0.1.3] — 2026-12-10
 
 ### Added

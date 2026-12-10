@@ -1,0 +1,88 @@
+# This example is deliberately two jobs: one that must pass, one that must fail.
+#
+# The point of the demo is the contrast, so the workflow stays green only while the contrast holds:
+# the mock job is a normal test run, and the real-server job is allowed to fail but is then checked
+# for having failed. If Paper ever stops refusing off-thread world access, the second job goes red
+# and tells you the example no longer demonstrates anything.
+
+name: example - mockbukkit blindspot
+
+on:
+  push:
+    paths:
+      - "examples/mockbukkit-blindspot/**"
+      - ".github/workflows/example-blindspot.yml"
+  pull_request:
+    paths:
+      - "examples/mockbukkit-blindspot/**"
+      - ".github/workflows/example-blindspot.yml"
+  workflow_dispatch:
+
+jobs:
+  mock:
+    name: mock (must pass)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: MockBukkit test
+        working-directory: examples/mockbukkit-blindspot
+        run: mvn -B test
+
+  real:
+    name: real server (must fail)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Cache Minecraft server jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/mcjig
+          key: mcjig-jars-${{ runner.os }}-1.21.11-v1
+
+      - name: Install mcjig
+        run: pip install .
+
+      - name: Build the plugin
+        working-directory: examples/mockbukkit-blindspot
+        run: mvn -B -q -DskipTests package
+
+      - name: Real server check (expected to fail)
+        id: blindspot
+        continue-on-error: true
+        working-directory: examples/mockbukkit-blindspot
+        run: python real_server_check.py
+
+      - name: Summarise the contrast
+        if: steps.blindspot.outcome == 'success'
+        run: |
+          {
+            echo "### The blind spot reproduced"
+            echo ""
+            echo "| harness | result |"
+            echo "| --- | --- |"
+            echo "| MockBukkit | \`PASS\` — worker reported \`finished=true\` |"
+            echo "| real Paper server | \`FAIL\` — worker died, \`finished=false\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail if the demo stopped reproducing
+        if: steps.blindspot.outcome != 'success'
+        run: |
+          echo "The real server accepted the off-thread write. This example no longer demonstrates"
+          echo "the blind spot it exists to show — fix the plugin or drop the example."
+          exit 1
