@@ -2,7 +2,7 @@ name: Release
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*.*.*"]
   # Manual runs are useful for re-cutting a release after a PyPI hiccup
   # without deleting and re-pushing the tag.
   workflow_dispatch:
@@ -32,17 +32,14 @@ jobs:
           python -m pip install --upgrade pip build
           python -m build
 
+      # The tag is passed as an argument ON the python command line. An earlier
+      # version put it after the heredoc terminator, where bash read it as a
+      # command name and the step failed with "v0.1.2: command not found" --
+      # which looks like a version problem and is not one.
       - name: Verify the tag matches the packaged version
-        run: |
-          python - <<'PY'
-          import pathlib, sys, tomllib
-          tag = sys.argv[1].lstrip("v")
-          version = tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"]
-          if tag != version:
-              sys.exit(f"tag {tag} != pyproject version {version}")
-          print(f"tag and version agree: {version}")
-          PY
-          ${{ github.ref_name }}
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: python scripts/check_version_tag.py "$TAG"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -90,11 +87,13 @@ jobs:
           name: dist
           path: dist/
 
-      - name: Create release
+      - name: Create or update the release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" dist/* \
-            --title "${GITHUB_REF_NAME}" \
-            --generate-notes \
-            --verify-tag
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "$TAG" --generate-notes
+          fi
