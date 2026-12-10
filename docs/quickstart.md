@@ -137,7 +137,13 @@ error. The usual causes are too little memory (`--mcjig-memory 2G`) and a plugin
 throws during `onEnable`.
 
 **`RCON did not become available`** — something else on the box is binding the port, or
-the server never finished starting. `mcjig doctor` first.
+the server never finished starting. Run `mcjig doctor` first.
+
+For CI, `mcjig doctor --json` writes one JSON object to stdout. It has an `ok` boolean
+and a `checks` array. Each check has `name`, `status` (`ok`, `warn`, or `fail`), and
+`detail`. The Java check includes `path` when Java is available. A version requirement
+check includes the numeric `required` and `actual` versions. Both formats exit 1
+when any check fails and 0 otherwise.
 
 **`Minecraft X needs Java Y+, but ... is Java Z`** — install a newer JDK, or set
 `JAVA_HOME`.
