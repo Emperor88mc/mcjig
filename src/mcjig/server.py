@@ -112,6 +112,15 @@ class ServerConfig:
     #: executed as-is.
     launch_command: list[str] | None = None
 
+    def __post_init__(self) -> None:
+        # Resolve to an absolute path immediately. start() runs the JVM with
+        # cwd=root, so a relative root turns the jar path into
+        # ".mcjig/server/server.jar" evaluated *inside* ".mcjig/server" — the
+        # JVM then fails with "Unable to access jarfile". Absolute paths keep
+        # the two independent. Caught by CI, not by local runs, because local
+        # runs happened to use absolute temp directories.
+        self.root = Path(self.root).resolve()
+
 
 class Server:
     def __init__(self, config: ServerConfig) -> None:

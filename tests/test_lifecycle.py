@@ -9,6 +9,8 @@ from mcjig.errors import EulaRequired
 from mcjig.providers import LocalProvider
 from mcjig.server import Server, ServerConfig
 
+PASSWORD = "test-password"
+
 
 def make_config(
     tmp_path: Path,
@@ -16,6 +18,7 @@ def make_config(
     script: Path,
     *,
     accept_eula: bool = True,
+    root: Path | None = None,
 ) -> ServerConfig:
     monkeypatch.setenv("MCJIG_CACHE", str(tmp_path / "cache"))
     jar = tmp_path / "dummy-server.jar"
@@ -23,9 +26,9 @@ def make_config(
     build = LocalProvider(jar).resolve()
     return ServerConfig(
         build=build,
-        root=tmp_path / "srv",
+        root=root if root is not None else tmp_path / "srv",
         accept_eula=accept_eula,
-        rcon_password="test-password",
+        rcon_password=PASSWORD,
         launch_command=[sys.executable, str(script)],
     )
 
@@ -39,7 +42,7 @@ def test_provision_lays_out_a_runnable_directory(
     props = (config.root / "server.properties").read_text(encoding="utf-8")
     assert f"server-port={server.port}" in props
     assert f"rcon.port={server.rcon_port}" in props
-    assert "rcon.password=test-password" in props
+    assert f"rcon.password={PASSWORD}" in props
     assert "enable-rcon=true" in props
     # Flat worlds exist so a test suite does not pay for terrain generation.
     assert r"level-type=minecraft\:flat" in props
@@ -91,3 +94,27 @@ def test_stop_is_idempotent(
     server.start()
     assert server.stop() == 0
     assert server.stop() == 0
+
+
+def test_relative_root_becomes_absolute(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_server_script: Path
+) -> None:
+    """Regression: a relative --root made the jar unreachable.
+
+    start() runs the JVM with cwd=root, so a relative root meant the jar path
+    ".mcjig/server/server.jar" was resolved *inside* ".mcjig/server". The JVM
+    failed with "Unable to access jarfile". CI found this; local runs used
+    absolute temp paths and never hit it.
+    """
+    monkeypatch.chdir(tmp_path)
+    config = make_config(tmp_path, monkeypatch, fake_server_script, root=Path("rel") / "server")
+    assert config.root.is_absolute()
+
+    server = Server(config).provision()
+    assert server.jar.is_absolute()
+
+    server.start()
+    try:
+        assert "2 of a max of 5" in server.command("list")
+    finally:
+        assert server.stop() == 0

@@ -85,16 +85,8 @@ jobs:
 
       - name: Boot a real Paper server and talk to it
         run: |
-          mcjig run --accept-eula --version 1.21.11 --ready-timeout 300 -- bash -c '
-            echo "server reported: $MCJIG_VERSION via $MCJIG_PROVIDER"
-            python - <<PY
-          import os
-          from mcjig.rcon import RconClient
-          with RconClient("127.0.0.1", int(os.environ["MCJIG_RCON_PORT"]),
-                          os.environ["MCJIG_RCON_PASSWORD"]) as c:
-              print("RCON says:", c.command("list"))
-          PY
-          '
+          mcjig run --accept-eula --version 1.21.11 --ready-timeout 300 \
+            -- python examples/ci/e2e_smoke.py
 
   # Guards the compatibility claim: the package must install and import on the
   # oldest Python we advertise, from a clean environment, with no dependencies.
