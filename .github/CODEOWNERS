@@ -1,0 +1,12 @@
+# Default owners. Keep this current — a stale CODEOWNERS file silently routes
+# reviews to people who have moved on.
+*               @emperor88mc
+
+# Provider adapters: whoever last touched an adapter is usually the right
+# reviewer for the next change to it.
+/src/mcjig/providers.py       @emperor88mc
+/docs/adapter-authoring.md    @emperor88mc
+
+# Supply chain and release automation deserve a careful look.
+/.github/                     @emperor88mc
+/SECURITY.md                  @emperor88mc

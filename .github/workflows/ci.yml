@@ -1,0 +1,128 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (${{ matrix.os }}, py${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Lint
+        run: ruff check src tests
+
+      - name: Format check
+        run: ruff format --check src tests
+
+      # Tests use committed fixtures and never touch the network, so this job
+      # cannot go red because PaperMC or Mojang had a bad morning.
+      #
+      # -p no:mcjig disables our own pytest11 entry point during our own test
+      # run. Without it, pytest auto-loads mcjig.pytest_plugin before coverage
+      # starts tracing, the whole package counts as "already imported", and
+      # coverage silently reports ~35% for code the tests clearly exercise.
+      - name: Test
+        run: pytest -q -p no:mcjig --cov --cov-report=term-missing --cov-fail-under=80
+
+      - name: CLI smoke test
+        run: mcjig --version
+
+  # Proves the thing the README claims: a real server, booted, talked to via
+  # RCON, torn down. Deliberately a separate job, and deliberately not required
+  # for PRs — a Minecraft-side outage should never block a docs contribution.
+  e2e:
+    name: end-to-end (real server)
+    runs-on: ubuntu-latest
+    needs: test
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/mcjig
+          key: mcjig-jars-${{ runner.os }}-v1
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Boot a real Paper server and talk to it
+        run: |
+          mcjig run --accept-eula --version 1.21.11 --ready-timeout 300 -- bash -c '
+            echo "server reported: $MCJIG_VERSION via $MCJIG_PROVIDER"
+            python - <<PY
+          import os
+          from mcjig.rcon import RconClient
+          with RconClient("127.0.0.1", int(os.environ["MCJIG_RCON_PORT"]),
+                          os.environ["MCJIG_RCON_PASSWORD"]) as c:
+              print("RCON says:", c.command("list"))
+          PY
+          '
+
+  # Guards the compatibility claim: the package must install and import on the
+  # oldest Python we advertise, from a clean environment, with no dependencies.
+  package:
+    name: build + install check
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.10"
+
+      - name: Build
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build
+
+      - name: Install the wheel into a clean venv
+        run: |
+          python -m venv /tmp/clean
+          /tmp/clean/bin/pip install dist/*.whl
+          /tmp/clean/bin/mcjig --version
+          /tmp/clean/bin/python -c "import mcjig; print(mcjig.__version__)"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist
+          path: dist/
+          retention-days: 7

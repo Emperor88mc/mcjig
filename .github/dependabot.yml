@@ -1,0 +1,26 @@
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      # Dev tooling moves constantly and is low-risk; one PR instead of five.
+      dev-dependencies:
+        patterns: ["pytest*", "ruff*", "coverage*"]
+    commit-message:
+      prefix: "chore(deps)"
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci(deps)"
+    # Actions are pinned by SHA in the workflows, so Dependabot has to rewrite
+    # the SHA and the comment together or the pin goes stale silently.
+    labels: ["dependencies", "ci"]

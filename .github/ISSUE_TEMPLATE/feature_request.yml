@@ -1,0 +1,49 @@
+name: Feature request
+description: Suggest a capability mcjig does not have.
+title: "feat: "
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If what you want is "support for server flavour X", stop here and use the
+        **New provider adapter** template instead — it asks the questions that
+        actually matter for a new adapter.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem you are actually trying to solve
+      description: |
+        Describe the situation, not the API you have in mind. "My suite takes 9 minutes
+        because every test boots a server" is more useful than "add a reuseServer option".
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you think the solution looks like
+      description: Optional. A sketch is fine; it does not have to be right.
+    validations:
+      required: false
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do today instead
+      description: |
+        The current workaround tells us how much this is worth. If there is no
+        workaround, that is worth knowing too.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope check
+      options:
+        - label: I looked through existing issues and this is not a duplicate.
+          required: true
+        - label: I am willing to work on this myself if someone points me at the right file.
+          required: false

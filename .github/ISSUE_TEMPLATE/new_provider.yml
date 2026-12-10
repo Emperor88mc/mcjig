@@ -1,0 +1,78 @@
+name: New provider adapter
+description: "Add support for a server flavour: Fabric, NeoForge, Folia, Purpur, a fork…"
+title: "adapter: "
+labels: ["adapter", "good first issue"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This is the most useful kind of contribution to mcjig and it is deliberately
+        small — one file, no changes to the harness.
+
+        Read [docs/adapter-authoring.md](https://github.com/emperor88mc/mcjig/blob/main/docs/adapter-authoring.md)
+        first; it walks through a real adapter end to end, including what to do when
+        the upstream publishes no checksum.
+
+  - type: input
+    id: provider
+    attributes:
+      label: Provider id
+      description: Lowercase, no spaces. This becomes `--provider <id>`. Claim it here so two people do not collide.
+      placeholder: fabric
+    validations:
+      required: true
+
+  - type: input
+    id: upstream
+    attributes:
+      label: Where do builds come from?
+      description: The metadata endpoint or download page that lists versions.
+      placeholder: https://meta.fabricmc.net/v2/versions/loader
+    validations:
+      required: true
+
+  - type: dropdown
+    id: digest
+    attributes:
+      label: Does the upstream publish a checksum?
+      description: |
+        This is the single most important question for this adapter. If the answer is
+        no, the PR needs a decision about how the risk is handled — see step 3 of the
+        authoring guide.
+      options:
+        - "Yes — SHA-256"
+        - "Yes — SHA-1 or MD5"
+        - "No checksum published"
+        - "I don't know yet"
+    validations:
+      required: true
+
+  - type: textarea
+    id: shape
+    attributes:
+      label: What does the upstream actually serve?
+      description: |
+        A ready-made server jar, or a loader/installer pair that has to be combined?
+        Paste a real response (trimmed) so the next person does not have to re-derive it.
+      render: json
+    validations:
+      required: true
+
+  - type: input
+    id: java
+    attributes:
+      label: Java requirement
+      description: If you can determine it, what JVM does the newest version need? Return `None` if unknowable.
+      placeholder: "21"
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: plan
+    attributes:
+      label: Your plan
+      options:
+        - label: I intend to open a PR for this myself.
+          required: false
+        - label: I have run `mcjig run --accept-eula` successfully before, so I know what a good boot looks like.
+          required: false

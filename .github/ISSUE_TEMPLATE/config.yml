@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/emperor88mc/mcjig/security/advisories/new
+    about: Please report security problems privately, never in a public issue.
+  - name: Question or usage help
+    url: https://github.com/emperor88mc/mcjig/discussions
+    about: Ask in Discussions — issues are for bugs and concrete proposals.
+  - name: Read the docs first
+    url: https://github.com/emperor88mc/mcjig/tree/main/docs
+    about: Quickstart, concepts, and the adapter authoring guide.
