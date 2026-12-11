@@ -50,7 +50,7 @@ jobs:
           python-version: "3.13"
 
       - name: Cache Minecraft server jars
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/mcjig
           key: mcjig-jars-${{ runner.os }}-1.21.11-v1

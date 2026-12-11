@@ -98,7 +98,7 @@ runs:
     # Server jars are 50-60MB and never change for a given version, so this
     # cache is the difference between a 60-second job and a 15-second one.
     - name: Cache Minecraft server jars
-      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/mcjig
         key: mcjig-jars-${{ runner.os }}-${{ inputs.provider }}-${{ inputs.version || 'latest' }}
