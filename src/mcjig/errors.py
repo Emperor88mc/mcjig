@@ -3,6 +3,11 @@ carries a next step rather than only a diagnosis."""
 
 from __future__ import annotations
 
+#: Marker file mcjig writes into a server root it owns. It lives here because
+#: DirectoryNotOwned's message names it and the ownership check in server.py
+#: has to test the same name.
+MARKER = ".mcjig-created"
+
 
 class McJigError(Exception):
     """Base class for everything mcjig raises deliberately."""
@@ -53,6 +58,18 @@ class RconError(McJigError):
 
 class RconAuthError(RconError):
     """RCON rejected the password."""
+
+
+class DirectoryNotOwned(McJigError):
+    """The --root directory exists but mcjig did not create it."""
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        super().__init__(
+            f"{path} is not empty and has no {MARKER} marker.\n"
+            "  mcjig would overwrite server.properties and eula.txt in it.\n"
+            "  Use a different --root, or pass --adopt to take it over."
+        )
 
 
 class ServerStartError(McJigError):

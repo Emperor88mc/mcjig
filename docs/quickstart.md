@@ -83,6 +83,29 @@ mcjig run --jar ./build/paper-patched.jar --version 1.21.11-132 --accept-eula --
 `mcjig resolve --jar ./build/paper-patched.jar` prints a digest you can compare against
 the artifact you meant to test.
 
+### Reusing a directory mcjig did not create
+
+Provisioning writes `server.properties` and `eula.txt` into `--root`, so it refuses a
+non-empty directory it did not create:
+
+```console
+$ mcjig provision --root ~/my-real-server
+mcjig.errors.DirectoryNotOwned: /home/you/my-real-server is not empty and has no
+.mcjig-created marker.
+  mcjig would overwrite server.properties and eula.txt in it.
+  Use a different --root, or pass --adopt to take it over.
+```
+
+`--adopt` claims the directory once and writes the marker. It is also `adopt: true` on
+the action and `--mcjig-adopt` under pytest:
+
+```bash
+mcjig provision --root ~/my-real-server --adopt
+```
+
+A root created by an older mcjig has no marker either, so the first run after upgrading
+needs `--adopt` even though mcjig made it. `mcjig run` accepts the same flag.
+
 ## 4. Point your tests at it
 
 ### Any language

@@ -21,8 +21,16 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import __version__
 from .cache import Cache
-from .errors import EulaRequired, JavaTooOld, RconError, ServerStartError
+from .errors import (
+    MARKER,
+    DirectoryNotOwned,
+    EulaRequired,
+    JavaTooOld,
+    RconError,
+    ServerStartError,
+)
 from .providers import Build, get_provider
 from .rcon import RconClient
 
@@ -116,6 +124,8 @@ class ServerConfig:
     launch_command: list[str] | None = None
     #: Maximum startup attempts after a listener reports a port conflict.
     bind_attempts: int = 3
+    #: Take over an existing directory that mcjig did not create.
+    adopt: bool = False
 
     def __post_init__(self) -> None:
         if self.bind_attempts < 1:
@@ -153,6 +163,11 @@ class Server:
     def provision(self) -> Server:
         root = self.config.root
         root.mkdir(parents=True, exist_ok=True)
+        self._check_ownership(root)
+        # Claim the directory before anything is written to it. If the download
+        # or the copy fails part way, the next run must still be able to finish
+        # in the same root instead of being told it does not own it.
+        self._write_marker()
 
         artifact = self.config.build.artifact
         cache = Cache()
@@ -181,6 +196,20 @@ class Server:
             for plugin in self.config.plugins:
                 shutil.copyfile(plugin, plugin_dir / Path(plugin).name)
         return self
+
+    def _check_ownership(self, root: Path) -> None:
+        marker = root / MARKER
+        if marker.exists():
+            return
+        if any(root.iterdir()):
+            if not self.config.adopt:
+                raise DirectoryNotOwned(str(root))
+            return
+
+    def _write_marker(self) -> None:
+        (self.config.root / MARKER).write_text(
+            f"Created by mcjig {__version__}\n", encoding="utf-8"
+        )
 
     def _write_server_properties(self) -> None:
         props = dict(DEFAULT_PROPERTIES)

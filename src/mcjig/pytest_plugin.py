@@ -47,6 +47,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help="server working directory (default: a temp dir)",
     )
     group.addoption(
+        "--mcjig-adopt",
+        action="store_true",
+        default=False,
+        help="claim an existing --mcjig-root directory that mcjig did not create",
+    )
+    group.addoption(
         "--mcjig-plugin",
         action="append",
         default=[],
@@ -65,6 +71,7 @@ def _config(request: pytest.FixtureRequest) -> ServerConfig:
         memory=request.config.getoption("--mcjig-memory"),
         accept_eula=request.config.getoption("--mcjig-accept-eula"),
         plugins=[Path(p) for p in request.config.getoption("--mcjig-plugin")],
+        adopt=request.config.getoption("--mcjig-adopt"),
     )
 
 

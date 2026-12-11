@@ -1,14 +1,15 @@
 from __future__ import annotations
 
+import shutil
 import socket
 import sys
 from pathlib import Path
 
 import pytest
 
-from mcjig.errors import EulaRequired, ServerStartError
+from mcjig.errors import DirectoryNotOwned, EulaRequired, ServerStartError
 from mcjig.providers import LocalProvider
-from mcjig.server import Server, ServerConfig, free_port
+from mcjig.server import MARKER, Server, ServerConfig, free_port
 
 PASSWORD = "test-password"
 
@@ -225,3 +226,78 @@ def test_reports_the_real_exit_code_when_the_server_dies(
     message = str(excinfo.value)
     assert "exit code 7" in message
     assert "None" not in message
+
+
+def test_provision_writes_marker_on_fresh_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_server_script: Path
+) -> None:
+    config = make_config(tmp_path, monkeypatch, fake_server_script)
+    Server(config).provision()
+    marker = config.root / MARKER
+    assert marker.exists()
+    assert "mcjig" in marker.read_text(encoding="utf-8")
+
+
+def test_failed_provision_leaves_the_root_reusable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_server_script: Path
+) -> None:
+    config = make_config(tmp_path, monkeypatch, fake_server_script)
+    real_copyfile = shutil.copyfile
+
+    def fail(source: object, destination: object) -> None:
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(shutil, "copyfile", fail)
+    with pytest.raises(OSError):
+        Server(config).provision()
+
+    # The marker is claimed before the copy, so a half-provisioned root is still
+    # mcjig's own and can be finished on the next run.
+    assert (config.root / MARKER).exists()
+    monkeypatch.setattr(shutil, "copyfile", real_copyfile)
+    Server(config).provision()
+
+
+def test_provision_refuses_unmanaged_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_server_script: Path
+) -> None:
+    root = tmp_path / "existing-server"
+    root.mkdir()
+    props = root / "server.properties"
+    props.write_text("server-port=25565\n", encoding="utf-8")
+    original = props.read_text(encoding="utf-8")
+    original_mtime = props.stat().st_mtime_ns
+
+    config = make_config(tmp_path, monkeypatch, fake_server_script, root=root)
+    with pytest.raises(DirectoryNotOwned) as excinfo:
+        Server(config).provision()
+    assert str(root) in str(excinfo.value)
+    assert "--adopt" in str(excinfo.value)
+    assert props.read_text(encoding="utf-8") == original
+    assert props.stat().st_mtime_ns == original_mtime
+
+
+def test_adopt_takes_over_existing_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_server_script: Path
+) -> None:
+    root = tmp_path / "existing-server"
+    root.mkdir()
+    props = root / "server.properties"
+    props.write_text("server-port=25565\nview-distance=10\n", encoding="utf-8")
+
+    config = make_config(tmp_path, monkeypatch, fake_server_script, root=root)
+    config.adopt = True
+    Server(config).provision()
+
+    marker = root / MARKER
+    assert marker.exists()
+    assert (root / "server.properties").exists()
+
+
+def test_second_provision_on_marked_root_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_server_script: Path
+) -> None:
+    config = make_config(tmp_path, monkeypatch, fake_server_script)
+    Server(config).provision()
+    Server(config).provision()
+    assert (config.root / MARKER).exists()
