@@ -42,6 +42,13 @@ inputs:
       keep worlds between jobs, or to run two independent servers in one job.
     required: false
     default: ""
+  adopt:
+    description: |
+      Set to "true" to claim an existing root directory mcjig did not create.
+      Provisioning refuses a non-empty root with no .mcjig-created marker, which
+      is what a root kept between jobs from an older mcjig looks like.
+    required: false
+    default: "false"
   jar:
     description: |
       Path to a server jar to boot instead of downloading one. Selects the local
@@ -124,6 +131,7 @@ runs:
         INPUT_MEMORY: ${{ inputs.memory }}
         INPUT_READY_TIMEOUT: ${{ inputs.ready-timeout }}
         INPUT_ROOT: ${{ inputs.root }}
+        INPUT_ADOPT: ${{ inputs.adopt }}
         INPUT_JAR: ${{ inputs.jar }}
         INPUT_PLUGINS: ${{ inputs.plugins }}
       run: |
@@ -140,6 +148,10 @@ runs:
 
         if [ -n "${INPUT_ROOT:-}" ]; then
           args+=(--root "${INPUT_ROOT:-}")
+        fi
+
+        if [ "${INPUT_ADOPT:-}" = "true" ]; then
+          args+=(--adopt)
         fi
 
         if [ -n "${INPUT_JAR:-}" ]; then

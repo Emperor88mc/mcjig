@@ -6,7 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+- **`--adopt`, `--mcjig-adopt` and an `adopt` action input.** `provision` refuses to
+  write into a non-empty `--root` that has no `.mcjig-created` marker, so a mistyped
+  path can no longer reshape a real server directory. The escape hatch exists on every
+  entry point: the CLI, the pytest fixture and the GitHub Action.
+- **Ownership marker.** `provision` writes `.mcjig-created` into the root before it
+  copies anything, so a run that fails part way can be retried in the same directory
+  instead of being locked out of one mcjig created.
+
+### Changed
+- **A `--root` created by an older mcjig carries no marker and is treated as
+  unmanaged.** Claim it once with `--adopt`, `adopt: true` in the action, or
+  `--mcjig-adopt` under pytest.
 
 ## [0.1.4] - 2026-12-10
 

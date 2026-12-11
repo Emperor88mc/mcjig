@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 import socket
 import sys
 from pathlib import Path
@@ -235,6 +236,26 @@ def test_provision_writes_marker_on_fresh_directory(
     marker = config.root / MARKER
     assert marker.exists()
     assert "mcjig" in marker.read_text(encoding="utf-8")
+
+
+def test_failed_provision_leaves_the_root_reusable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_server_script: Path
+) -> None:
+    config = make_config(tmp_path, monkeypatch, fake_server_script)
+    real_copyfile = shutil.copyfile
+
+    def fail(source: object, destination: object) -> None:
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(shutil, "copyfile", fail)
+    with pytest.raises(OSError):
+        Server(config).provision()
+
+    # The marker is claimed before the copy, so a half-provisioned root is still
+    # mcjig's own and can be finished on the next run.
+    assert (config.root / MARKER).exists()
+    monkeypatch.setattr(shutil, "copyfile", real_copyfile)
+    Server(config).provision()
 
 
 def test_provision_refuses_unmanaged_directory(
