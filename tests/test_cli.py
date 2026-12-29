@@ -431,3 +431,70 @@ def test_run_honours_jar(
     assert code == 1
     assert "eula" in err, f"expected the EULA check, got: {err!r}"
     assert (root / "server.jar").exists()
+
+
+def test_run_passes_effective_properties_to_tests_and_report(
+    local_provider: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "srv"
+    report = tmp_path / "run.json"
+    monkeypatch.setattr(cli.Server, "start", lambda self: self)
+
+    def check_command(command, *, env, cwd):
+        props = (root / "server.properties").read_text(encoding="utf-8").splitlines()
+        assert "motd=one=two" in props
+        assert "server-port=25566" in props
+        assert "rcon.port=25576" in props
+        assert env["MCJIG_ADDRESS"] == "127.0.0.1:25566"
+        assert env["MCJIG_PORT"] == "25566"
+        assert env["MCJIG_RCON_PORT"] == "25576"
+        assert env["MCJIG_RCON_PASSWORD"] == "test=secret"
+        payload = report.read_text(encoding="utf-8")
+        assert "test=secret" not in payload
+        assert json.loads(payload)["rcon_port"] == 25576
+        assert json.loads(payload)["port"] == 25566
+        return 7
+
+    monkeypatch.setattr(cli.subprocess, "call", check_command)
+    args = ["run", "--root", str(root), "--report-json", str(report)]
+    for prop in (
+        "motd=one=two",
+        "server-port=25566",
+        "rcon.port=25576",
+        "rcon.password=test=secret",
+    ):
+        args.extend(["--property", prop])
+    assert run_cli([*args, "--", "test-command"]) == 7
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "noequals",
+        "=empty",
+        "server-port=0",
+        "rcon.port=65536",
+        "server-port=invalid",
+        "motd=a\nb=c",
+    ],
+)
+def test_run_rejects_bad_properties_before_provision(value: str) -> None:
+    with pytest.raises(SystemExit) as exc:
+        run_cli(["run", "--property", value, "--", "test-command"])
+    assert exc.value.code == 2
+
+
+def test_run_stops_server_when_report_cannot_be_written(
+    local_provider: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    events = []
+    monkeypatch.setattr(cli.Server, "start", lambda self: events.append("start") or self)
+    monkeypatch.setattr(cli.Server, "stop", lambda self: events.append("stop"))
+    monkeypatch.setattr(cli.subprocess, "call", lambda *a, **kw: pytest.fail("unexpected command"))
+    args = ["run", "--root", str(tmp_path / "srv"), "--report-json", str(tmp_path)]
+    assert run_cli([*args, "--", "test-command"]) == 1
+    assert events == ["start", "stop"]
+    assert "report" in capsys.readouterr().err

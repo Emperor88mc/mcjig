@@ -43,18 +43,19 @@ mvn test
 
 ## Run the red half
 
+From this example directory in the repository, install the local checkout. Run
+the script only if you accept the [Minecraft EULA](https://aka.ms/MinecraftEULA).
+It starts Paper with EULA acceptance enabled.
+
 ```
 mvn package
-pip install mcjig          # or: pip install "git+https://github.com/emperor88mc/mcjig@v0.1.2"
+python -m pip install ../..
 python real_server_check.py
 ```
 
 The script boots Paper 1.21.11 through mcjig, deploys the jar, runs `/blindspot demo`, waits, then
 asks the plugin to report itself. It exits 0 when the blind spot reproduces and 1 when it does not,
 so CI fails if a future Paper or mcjig release quietly makes the worker survive.
-
-Running it accepts the [Minecraft EULA](https://aka.ms/MinecraftEULA) on your behalf; mcjig never
-does that for you.
 
 ## Two details worth knowing
 

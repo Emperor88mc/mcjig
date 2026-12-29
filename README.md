@@ -123,7 +123,7 @@ code that runs is exactly what you audited — with no PyPI dependency in betwee
 ## Install
 
 ```bash
-pip install "git+https://github.com/emperor88mc/mcjig@v0.1.3"
+python -m pip install "https://github.com/Emperor88mc/mcjig/archive/3d8f1c34ee6e40765844da82f19984f2a47ecd74.zip"
 ```
 
 That is the install that works today. A PyPI release is blocked on trusted-publisher setup
@@ -152,9 +152,8 @@ ready
 ## Use it from pytest
 
 ```python
-def test_my_plugin_registers_its_command(mc_server):
-    mc_server.command("say hello")          # real console command, real server
-    assert "hello" in "\n".join(mc_server.log_tail())
+def test_server_accepts_commands(mc_server):
+    assert "players online" in mc_server.command("list").lower()
 ```
 
 ```bash
