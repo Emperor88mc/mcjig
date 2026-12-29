@@ -211,6 +211,16 @@ def cmd_run(args: argparse.Namespace) -> int:
             flush=True,
         )
     server.start()
+    try:
+        return _run_command(server, args, command)
+    finally:
+        server.stop()
+        print("mcjig: server stopped", flush=True)
+
+
+def _run_command(server: Server, args: argparse.Namespace, command: list[str]) -> int:
+    config = server.config
+    build = config.build
     booted = f"{server.boot_seconds:.1f}s" if server.boot_seconds is not None else "?"
     print(
         f"mcjig: {build.provider} {build.version} ready in {booted} on {server.address}",
@@ -233,7 +243,10 @@ def cmd_run(args: argparse.Namespace) -> int:
             "boot_seconds": server.boot_seconds,
             "root": str(config.root),
         }
-        Path(args.report_json).write_text(json.dumps(report, indent=2), encoding="utf-8")
+        try:
+            Path(args.report_json).write_text(json.dumps(report, indent=2), encoding="utf-8")
+        except OSError as exc:
+            raise McJigError(f"cannot write run report: {exc}") from exc
 
     env = dict(os.environ)
     env.update(
@@ -241,15 +254,33 @@ def cmd_run(args: argparse.Namespace) -> int:
         MCJIG_HOST="127.0.0.1",
         MCJIG_PORT=str(server.port),
         MCJIG_RCON_PORT=str(server.rcon_port),
-        MCJIG_RCON_PASSWORD=config.rcon_password,
+        MCJIG_RCON_PASSWORD=server.rcon_password,
         MCJIG_VERSION=build.version,
         MCJIG_PROVIDER=build.provider,
     )
-    try:
-        return subprocess.call(command, env=env, cwd=args.cwd or None)
-    finally:
-        server.stop()
-        print("mcjig: server stopped", flush=True)
+    return subprocess.call(command, env=env, cwd=args.cwd or None)
+
+
+def _parse_property(value: str) -> tuple[str, str]:
+    key, sep, setting = value.partition("=")
+    if (
+        not sep
+        or not key
+        or any(c.isspace() or c in ":\\#!" for c in key)
+        or "\n" in setting
+        or "\r" in setting
+    ):
+        raise argparse.ArgumentTypeError("expected a single KEY=VALUE property")
+    if key in {"server-port", "rcon.port"}:
+        if (
+            not setting.isascii()
+            or not setting.isdecimal()
+            or len(setting) > 5
+            or not 1 <= int(setting) <= 65535
+        ):
+            raise argparse.ArgumentTypeError(f"{key} must be a port from 1 to 65535")
+        setting = str(int(setting))
+    return key, setting
 
 
 PROVIDER_CHOICES = sorted(set(PROVIDERS) | {"local"})
@@ -309,7 +340,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--root", default=".mcjig/server")
     run.add_argument("--memory", default="1G")
     run.add_argument("--plugin", action="append", default=[])
-    run.add_argument("--property", action="append", metavar="KEY=VALUE")
+    run.add_argument("--property", action="append", type=_parse_property, metavar="KEY=VALUE")
     run.add_argument("--accept-eula", action="store_true")
     run.add_argument("--allow-alpha", action="store_true")
     run.add_argument("--ready-timeout", type=float, default=240.0)
