@@ -174,6 +174,7 @@ def cmd_provision(args: argparse.Namespace) -> int:
         accept_eula=args.accept_eula,
         memory=args.memory,
         plugins=[Path(p) for p in args.plugin],
+        mods=[Path(p) for p in args.mod],
         adopt=args.adopt,
     )
     server = Server(config).provision()
@@ -199,17 +200,19 @@ def cmd_run(args: argparse.Namespace) -> int:
         accept_eula=args.accept_eula,
         memory=args.memory,
         plugins=[Path(p) for p in args.plugin],
+        mods=[Path(p) for p in args.mod],
         properties=dict(args.property or []),
         ready_timeout=args.ready_timeout,
         adopt=args.adopt,
     )
     server = Server(config).provision()
-    if config.plugins:
-        names = ", ".join(p.name for p in config.plugins)
-        print(
-            f"mcjig: staged {len(config.plugins)} file(s) into {config.root / 'plugins'}: {names}",
-            flush=True,
-        )
+    for directory, jars in (("plugins", config.plugins), ("mods", config.mods)):
+        if jars:
+            names = ", ".join(p.name for p in jars)
+            print(
+                f"mcjig: staged {len(jars)} file(s) into {config.root / directory}: {names}",
+                flush=True,
+            )
     server.start()
     booted = f"{server.boot_seconds:.1f}s" if server.boot_seconds is not None else "?"
     print(
@@ -295,6 +298,7 @@ def build_parser() -> argparse.ArgumentParser:
     pro.add_argument("--root", default=".mcjig/server")
     pro.add_argument("--memory", default="1G")
     pro.add_argument("--plugin", action="append", default=[])
+    pro.add_argument("--mod", action="append", default=[], help="stage a jar in mods/ (repeatable)")
     pro.add_argument("--accept-eula", action="store_true")
     pro.add_argument("--allow-alpha", action="store_true")
     pro.add_argument(
@@ -309,6 +313,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--root", default=".mcjig/server")
     run.add_argument("--memory", default="1G")
     run.add_argument("--plugin", action="append", default=[])
+    run.add_argument("--mod", action="append", default=[], help="stage a jar in mods/ (repeatable)")
     run.add_argument("--property", action="append", metavar="KEY=VALUE")
     run.add_argument("--accept-eula", action="store_true")
     run.add_argument("--allow-alpha", action="store_true")

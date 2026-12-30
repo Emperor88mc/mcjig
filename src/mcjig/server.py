@@ -114,6 +114,7 @@ class ServerConfig:
     accept_eula: bool = False
     java: str | None = None
     properties: dict[str, str] = field(default_factory=dict)
+    #: Bukkit-compatible servers such as Paper load plugin jars from plugins/.
     plugins: list[Path] = field(default_factory=list)
     extra_args: list[str] = field(default_factory=list)
     ready_timeout: float = 240.0
@@ -126,6 +127,8 @@ class ServerConfig:
     bind_attempts: int = 3
     #: Take over an existing directory that mcjig did not create.
     adopt: bool = False
+    #: Mod loaders such as Fabric and NeoForge load mod jars from mods/.
+    mods: list[Path] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if self.bind_attempts < 1:
@@ -190,11 +193,13 @@ class Server:
 
         self._write_server_properties()
 
-        if self.config.plugins:
-            plugin_dir = root / "plugins"
-            plugin_dir.mkdir(exist_ok=True)
-            for plugin in self.config.plugins:
-                shutil.copyfile(plugin, plugin_dir / Path(plugin).name)
+        for directory, jars in (("plugins", self.config.plugins), ("mods", self.config.mods)):
+            if not jars:
+                continue
+            destination = root / directory
+            destination.mkdir(exist_ok=True)
+            for jar in jars:
+                shutil.copyfile(jar, destination / Path(jar).name)
         return self
 
     def _check_ownership(self, root: Path) -> None:

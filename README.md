@@ -70,6 +70,9 @@ The staging line is the point: a plugin that never loaded looks identical to a p
 that loaded and did nothing, and you find out from a failing assertion 40 seconds later.
 mcjig tells you what it copied, before the boot.
 
+For a server with a mod loader, use [`--mod`](docs/quickstart.md#stage-mods) to
+stage jars in `mods/`. Both `provision` and `run` accept multiple mods and plugins.
+
 ## Boot a jar you already have
 
 Forks, patched builds, a snapshot from another job — `--jar` boots exactly the file you

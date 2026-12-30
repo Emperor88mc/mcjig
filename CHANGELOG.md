@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Mod staging.** `provision` and `run` accept repeatable `--mod` flags to copy jars
+  into `mods/`. Python callers can pass `ServerConfig(mods=[...])` (#7).
 - **`--adopt`, `--mcjig-adopt` and an `adopt` action input.** `provision` refuses to
   write into a non-empty `--root` that has no `.mcjig-created` marker, so a mistyped
   path can no longer reshape a real server directory. The escape hatch exists on every

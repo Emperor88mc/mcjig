@@ -52,6 +52,22 @@ def test_provision_lays_out_a_runnable_directory(
     assert (config.root / "eula.txt").read_text(encoding="utf-8").count("eula=true") == 1
 
 
+def test_provision_mods_without_plugins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_server_script: Path
+) -> None:
+    config = make_config(tmp_path, monkeypatch, fake_server_script)
+    mod = tmp_path / "mod.jar"
+    mod.write_bytes(b"first build")
+    config.mods.append(mod)
+    server = Server(config).provision()
+    assert (config.root / "mods" / mod.name).read_bytes() == b"first build"
+    assert not (config.root / "plugins").exists()
+
+    mod.write_bytes(b"next build")
+    server.provision()
+    assert (config.root / "mods" / mod.name).read_bytes() == b"next build"
+
+
 def test_refuses_to_accept_the_eula_on_the_operators_behalf(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_server_script: Path
 ) -> None:
