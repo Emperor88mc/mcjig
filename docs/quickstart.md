@@ -71,6 +71,20 @@ mcjig: server stopped
 If the staging line does not appear, the jar was not copied and nothing else you see
 afterwards means anything. Check the path first.
 
+### Stage mods
+
+Use `--mod` with `provision` or `run` to copy jars into `mods/`. Repeat it for each mod.
+For example, to prepare a directory for a local modded server:
+
+```bash
+mcjig provision --jar ./server.jar --root ./test-server \
+  --mod ./build/libs/MyMod.jar --mod ./lib/Dependency.jar
+```
+
+Supply a server with a compatible loader. Copying mods does not install Fabric or
+NeoForge. If your server supports both kinds of jars, you can combine `--plugin` and
+`--mod`. Each flag selects its own directory, even with the local provider.
+
 ### Test a jar that is not on a download site
 
 `--jar` boots exactly the file you name and skips downloading:

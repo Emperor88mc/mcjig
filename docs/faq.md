@@ -33,10 +33,9 @@ ports. The default limit is three startup attempts, configurable through
 fails, the error lists the port pairs that were tried.
 
 **Does it work with mods, not just plugins?**
-Today it deploys jars into `plugins/`. Mod loaders (Fabric, NeoForge) need a different
-install path and their own bootstrapping — that is what the
-[`adapter` label](https://github.com/emperor88mc/mcjig/labels/adapter) is for. The
-`local` provider already lets you point at any server jar you have built.
+Use [`--mod`](quickstart.md#stage-mods) or `ServerConfig.mods` to stage jars in `mods/`.
+You need to supply a compatible mod loader yourself. The `local` provider lets you
+point at your own server jar with `--jar`.
 
 **Can I use it from Rust / Go / Node?**
 Yes. `mcjig run -- <anything>` injects `MCJIG_HOST`, `MCJIG_PORT`,

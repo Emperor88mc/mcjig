@@ -383,7 +383,36 @@ def test_provision_with_jar_stages_plugins(tmp_path: Path, monkeypatch: pytest.M
         == 0
     )
     assert (root / "plugins" / "MyPlugin.jar").read_bytes() == plugin.read_bytes()
+    assert not (root / "mods").exists()
     assert (root / "server.jar").exists()
+
+
+@pytest.mark.parametrize("command", ["provision", "run"])
+def test_stages_mods_and_plugins_separately(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+) -> None:
+    monkeypatch.setenv("MCJIG_CACHE", str(tmp_path / "cache"))
+    monkeypatch.chdir(tmp_path)
+    for name in ("server.jar", "Plugin.jar", "Mod.jar", "Another Mod.jar"):
+        Path(name).write_bytes(name.encode())
+
+    args = [command, "--jar", "server.jar", "--root", "srv", "--plugin", "Plugin.jar"]
+    args += ["--mod", "Mod.jar", "--mod", "Another Mod.jar"]
+    if command == "run":
+        # Stop at the EULA check, after staging but before starting Java.
+        assert run_cli([*args, "--", "echo", "hi"]) == 1
+        output = capsys.readouterr()
+        assert "eula" in output.err.lower()
+        assert "mods: Mod.jar, Another Mod.jar" in output.out
+        assert "plugins: Plugin.jar" in output.out
+    else:
+        assert run_cli(args) == 0
+
+    assert {p.read_bytes() for p in Path("srv/mods").iterdir()} == {b"Mod.jar", b"Another Mod.jar"}
+    assert {p.read_bytes() for p in Path("srv/plugins").iterdir()} == {b"Plugin.jar"}
 
 
 def test_local_without_jar_says_what_is_missing(
