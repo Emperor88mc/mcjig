@@ -17,6 +17,7 @@ import socket
 import subprocess
 import threading
 import time
+import weakref
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -55,10 +56,74 @@ DEFAULT_PROPERTIES: dict[str, str] = {
 }
 
 
-def free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+# Probe sockets are closed before a child can bind, so a free_port() result is
+# only a hint. These reservations stop two Server objects in this process from
+# being handed the same hint; start() still rechecks and retries because another
+# process can take the port in between.
+_PORT_LOCK = threading.Lock()
+_RESERVED_PORTS: set[int] = set()
+
+
+def _bind_ephemeral() -> tuple[socket.socket, int]:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
         sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
+    except OSError:
+        sock.close()
+        raise
+    return sock, int(sock.getsockname()[1])
+
+
+def free_port() -> int:
+    """Return a loopback TCP port that is unused at the moment of the call.
+
+    The probe socket is closed before return, so another binder can still take
+    the number. Prefer ``allocate_ports`` when more than one port is needed.
+    """
+    with _PORT_LOCK:
+        for _ in range(64):
+            sock, port = _bind_ephemeral()
+            sock.close()
+            if port not in _RESERVED_PORTS:
+                return port
+    raise OSError("could not find a free loopback port")
+
+
+def allocate_ports(count: int, *, exclude: set[int] | None = None) -> list[int]:
+    """Reserve ``count`` distinct loopback ports for this process.
+
+    Probe sockets stay open until every port is chosen, so one allocation
+    cannot return the same number twice. Call ``release_ports`` when the
+    reservation is no longer needed.
+    """
+    if count < 1:
+        return []
+    blocked = set(exclude or ())
+    held: list[socket.socket] = []
+    chosen: list[int] = []
+    with _PORT_LOCK:
+        try:
+            for _ in range(max(64, count * 32)):
+                if len(chosen) >= count:
+                    break
+                sock, port = _bind_ephemeral()
+                if port in _RESERVED_PORTS or port in blocked or port in chosen:
+                    sock.close()
+                    continue
+                held.append(sock)
+                chosen.append(port)
+            if len(chosen) < count:
+                raise OSError(f"could not allocate {count} distinct free ports")
+            _RESERVED_PORTS.update(chosen)
+            return chosen
+        finally:
+            for sock in held:
+                sock.close()
+
+
+def release_ports(ports: tuple[int, ...] | list[int] | set[int]) -> None:
+    with _PORT_LOCK:
+        _RESERVED_PORTS.difference_update(ports)
 
 
 def find_java(explicit: str | None = None) -> str:
@@ -143,8 +208,13 @@ class Server:
     def __init__(self, config: ServerConfig) -> None:
         self.config = config
         # Explicit server.properties values also govern the client and the CI report.
-        self.port = int(config.properties.get("server-port") or config.port or free_port())
-        self.rcon_port = int(config.properties.get("rcon.port") or config.rcon_port or free_port())
+        self._automatic_game = not (config.properties.get("server-port") or config.port)
+        self._automatic_rcon = not (config.properties.get("rcon.port") or config.rcon_port)
+        self.port = 0
+        self.rcon_port = 0
+        self._reserved_ports: list[int] = []
+        self._port_finalizer: weakref.finalize | None = None
+        self._assign_ports()
         self.rcon_password = config.properties.get("rcon.password", config.rcon_password)
         self.logs: deque[str] = deque(maxlen=4000)
         self._proc: subprocess.Popen[str] | None = None
@@ -152,6 +222,50 @@ class Server:
         self._exited = threading.Event()
         self._reader: threading.Thread | None = None
         self.boot_seconds: float | None = None
+
+    def _assign_ports(self) -> None:
+        properties = self.config.properties
+        explicit_game = properties.get("server-port") or self.config.port
+        explicit_rcon = properties.get("rcon.port") or self.config.rcon_port
+        exclude: set[int] = set()
+        reserved: list[int] = []
+        if explicit_game:
+            self.port = int(explicit_game)
+            exclude.add(self.port)
+            reserved.append(self.port)
+        if explicit_rcon:
+            self.rcon_port = int(explicit_rcon)
+            exclude.add(self.rcon_port)
+            reserved.append(self.rcon_port)
+        needed = int(self._automatic_game) + int(self._automatic_rcon)
+        allocated = allocate_ports(needed, exclude=exclude) if needed else []
+        reserved.extend(allocated)
+        if self._automatic_game:
+            self.port = allocated.pop(0)
+        if self._automatic_rcon:
+            self.rcon_port = allocated.pop(0)
+        # allocate_ports already reserved the automatic choices. Pin explicit
+        # ports too so a sibling Server in this process does not reuse them
+        # before this instance binds.
+        with _PORT_LOCK:
+            _RESERVED_PORTS.update(reserved)
+        self._replace_reservation(reserved)
+
+    def _replace_reservation(self, ports: list[int]) -> None:
+        self._release_reserved_ports()
+        self._reserved_ports = list(dict.fromkeys(ports))
+        if self._reserved_ports:
+            self._port_finalizer = weakref.finalize(
+                self, release_ports, tuple(self._reserved_ports)
+            )
+
+    def _release_reserved_ports(self) -> None:
+        if self._port_finalizer is not None:
+            self._port_finalizer()
+            self._port_finalizer = None
+        elif self._reserved_ports:
+            release_ports(self._reserved_ports)
+        self._reserved_ports = []
 
     # -- provisioning ------------------------------------------------------
     @property
@@ -300,58 +414,77 @@ class Server:
             game_port = properties.get("server-port", str(self.port))
             rcon_port = properties.get("rcon.port", str(self.rcon_port))
             attempted.append((game_port, rcon_port))
-            try:
-                self._start_once(cmd)
-                return self
-            except ServerStartError as failure:
-                if not any(BIND_FAILURE_RE.search(line) for line in failure.log_tail):
-                    raise
-                self.stop(force=True)
-                if attempt == self.config.bind_attempts or not self._replace_ports(attempted):
-                    ports = "; ".join(
-                        f"game port {game}, RCON port {rcon}" for game, rcon in attempted
-                    )
-                    raise ServerStartError(
-                        f"server could not bind ({ports}). Check whether another process is using "
-                        "one of these ports. Free any explicitly set port or select another.",
-                        failure.log_tail,
-                    ) from failure
-                logger.warning(
-                    "retrying after a port conflict on game port %s or RCON port %s "
-                    "(attempt %d of %d)",
-                    game_port,
-                    rcon_port,
-                    attempt + 1,
-                    self.config.bind_attempts,
+            failure: ServerStartError | None = None
+            if not self._ports_are_bindable():
+                failure = ServerStartError(
+                    f"port conflict before launch (game port {game_port}, RCON port {rcon_port})",
+                    ["Address already in use"],
                 )
-                self._write_server_properties()
+            else:
+                try:
+                    self._start_once(cmd)
+                    return self
+                except ServerStartError as start_failure:
+                    if not any(BIND_FAILURE_RE.search(line) for line in start_failure.log_tail):
+                        raise
+                    failure = start_failure
+            self.stop(force=True)
+            if attempt == self.config.bind_attempts or not self._replace_ports(attempted):
+                ports = "; ".join(f"game port {game}, RCON port {rcon}" for game, rcon in attempted)
+                raise ServerStartError(
+                    f"server could not bind ({ports}). Check whether another process is using "
+                    "one of these ports. Free any explicitly set port or select another.",
+                    failure.log_tail if failure is not None else [],
+                ) from failure
+            logger.warning(
+                "retrying after a port conflict on game port %s or RCON port %s (attempt %d of %d)",
+                game_port,
+                rcon_port,
+                attempt + 1,
+                self.config.bind_attempts,
+            )
+            self._write_server_properties()
         raise AssertionError("bind_attempts must be positive")
 
+    def _ports_are_bindable(self) -> bool:
+        held: list[socket.socket] = []
+        try:
+            for port in (self.port, self.rcon_port):
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                try:
+                    sock.bind(("127.0.0.1", int(port)))
+                except OSError:
+                    sock.close()
+                    return False
+                held.append(sock)
+            return True
+        finally:
+            for sock in held:
+                sock.close()
+
     def _replace_ports(self, attempted: list[tuple[str, str]]) -> bool:
-        properties = self.config.properties
-        replace_game = not self.config.port and "server-port" not in properties
-        replace_rcon = not self.config.rcon_port and "rcon.port" not in properties
-        if not (replace_game or replace_rcon):
+        if not (self._automatic_game or self._automatic_rcon):
             return False
 
-        excluded = {port for attempt in attempted for port in attempt}
-        game, rcon = self.port, self.rcon_port
-        # Port zero can return an earlier choice. Bound selection as well as startup.
-        for _ in range(20):
-            candidate = free_port()
-            if str(candidate) in excluded:
-                continue
-            if replace_game:
-                game = candidate
-                replace_game = False
-            else:
-                rcon = candidate
-                replace_rcon = False
-            excluded.add(str(candidate))
-            if not (replace_game or replace_rcon):
-                self.port, self.rcon_port = game, rcon
-                return True
-        return False
+        excluded = {int(port) for attempt in attempted for port in attempt}
+        needed = int(self._automatic_game) + int(self._automatic_rcon)
+        try:
+            allocated = allocate_ports(needed, exclude=excluded)
+        except OSError:
+            return False
+        reserved = list(allocated)
+        if self._automatic_game:
+            self.port = allocated.pop(0)
+        else:
+            reserved.append(self.port)
+        if self._automatic_rcon:
+            self.rcon_port = allocated.pop(0)
+        else:
+            reserved.append(self.rcon_port)
+        with _PORT_LOCK:
+            _RESERVED_PORTS.update(reserved)
+        self._replace_reservation(reserved)
+        return True
 
     def _start_once(self, cmd: list[str]) -> None:
         self.logs.clear()
@@ -446,8 +579,10 @@ class Server:
     def stop(self, *, force: bool = False) -> int | None:
         proc = self._proc
         if proc is None:
+            self._release_reserved_ports()
             return None
         if proc.poll() is not None:
+            self._release_reserved_ports()
             return proc.returncode
         if not force:
             try:
@@ -471,6 +606,7 @@ class Server:
                 proc.wait(timeout=10)
         if self._reader is not None:
             self._reader.join(timeout=5)
+        self._release_reserved_ports()
         return proc.returncode
 
     def __enter__(self) -> Server:

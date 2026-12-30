@@ -9,7 +9,14 @@ import pytest
 
 from mcjig.errors import DirectoryNotOwned, EulaRequired, ServerStartError
 from mcjig.providers import LocalProvider
-from mcjig.server import MARKER, Server, ServerConfig, free_port
+from mcjig.server import (
+    MARKER,
+    Server,
+    ServerConfig,
+    allocate_ports,
+    free_port,
+    release_ports,
+)
 
 PASSWORD = "test-password"
 
@@ -124,17 +131,13 @@ def test_automatic_port_is_replaced_after_a_bind_collision(
     bind_game_port: Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    """Reproduce the free_port() race: choose a port, then let another binder take it."""
     config = make_config(tmp_path, monkeypatch, bind_game_port)
+    server = Server(config).provision()
+    occupied_port = server.port
     with socket.socket() as occupant:
-        occupant.bind(("127.0.0.1", 0))
+        occupant.bind(("127.0.0.1", occupied_port))
         occupant.listen(1)
-        occupied_port = occupant.getsockname()[1]
-        allocations = iter([occupied_port])
-        monkeypatch.setattr(
-            "mcjig.server.free_port", lambda: next(allocations, None) or free_port()
-        )
-        server = Server(config).provision()
-        assert server.port == occupied_port
         try:
             server.start()
             assert server.port != occupied_port
@@ -145,6 +148,30 @@ def test_automatic_port_is_replaced_after_a_bind_collision(
             assert "2 of a max of 5" in server.command("list")
         finally:
             server.stop()
+
+
+def test_allocate_ports_returns_distinct_reserved_numbers() -> None:
+    allocated: list[int] = []
+    try:
+        for _ in range(16):
+            allocated.extend(allocate_ports(2))
+        assert len(allocated) == len(set(allocated))
+        # A later free_port() call must not hand back a reserved number.
+        hinted = free_port()
+        assert hinted not in allocated
+    finally:
+        release_ports(allocated)
+
+
+def test_two_servers_do_not_share_automatic_ports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_server_script: Path
+) -> None:
+    first = Server(make_config(tmp_path, monkeypatch, fake_server_script, root=tmp_path / "a"))
+    second = Server(make_config(tmp_path, monkeypatch, fake_server_script, root=tmp_path / "b"))
+    ports = {first.port, first.rcon_port, second.port, second.rcon_port}
+    assert first.port != first.rcon_port
+    assert second.port != second.rcon_port
+    assert len(ports) == 4
 
 
 def test_fixed_ports_are_reported_when_the_listener_cannot_bind(
@@ -171,14 +198,15 @@ def test_port_retries_stop_at_the_configured_limit(
     launcher.write_text("print('Address already in use')\nraise SystemExit(1)\n", encoding="utf-8")
     config = make_config(tmp_path, monkeypatch, launcher)
     config.bind_attempts = 2
-    monkeypatch.setattr("mcjig.server.free_port", iter([20001, 20002, 20003, 20004]).__next__)
     server = Server(config).provision()
+    first_game, first_rcon = server.port, server.rcon_port
 
     with pytest.raises(ServerStartError) as failure:
         server.start()
 
-    assert "game port 20001, RCON port 20002" in str(failure.value)
-    assert "game port 20003, RCON port 20004" in str(failure.value)
+    message = str(failure.value)
+    assert f"game port {first_game}, RCON port {first_rcon}" in message
+    assert message.count("game port ") == 2
     assert caplog.text.count("retrying after a port conflict") == 1
     assert server.stop() == 1
 
