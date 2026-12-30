@@ -20,6 +20,16 @@ All notable changes to this project are documented here. The format follows
   unmanaged.** Claim it once with `--adopt`, `adopt: true` in the action, or
   `--mcjig-adopt` under pytest.
 
+### Fixed
+- **A staged server JAR is reused only when its digest matches the requested
+  build.** Two builds can share a byte count, so size alone could keep the
+  wrong jar in a reused `--root`.
+- **`--property KEY=VALUE` splits on the first equals sign**, rejects invalid
+  ports before provisioning, and keeps the child environment, RCON client and
+  JSON report on the effective ports. The RCON password stays out of the report.
+- **`mcjig run` stops the server if `--report-json` cannot be written**, and
+  reports that error before launching the test command.
+
 ## [0.1.4] - 2026-12-10
 
 ### Added
