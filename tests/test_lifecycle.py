@@ -88,6 +88,77 @@ def test_boots_waits_for_ready_and_shuts_down_cleanly(
     assert any("Server stopped" in line for line in server.logs)
 
 
+def test_log_queries_preserve_unrecognized_lines_and_raw_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = tmp_path / "logs.py"
+    lines = [
+        "[12:34:56] [Server thread/WARN]: Can't keep up!",
+        "    at custom.plugin.Example.run(Example.java:23)",
+        "",
+        "[worker/ERROR]: Cannot load plugin",
+        "[Server thread/INFO]: Done (0.25s)!",
+    ]
+    script.write_text(f"for line in {lines!r}: print(line)\n", encoding="utf-8")
+    server = Server(make_config(tmp_path, monkeypatch, script)).provision()
+    server.start()
+    try:
+        entries = server.logs_matching()
+        assert [line.raw for line in entries] == list(server.logs) == server.log_tail() == lines
+        assert entries[0].thread == "Server thread"
+        assert entries[0].message == "Can't keep up!"
+        assert server.has_warning("Can't keep up")
+        assert not server.has_warning("Cannot load")
+        assert server.logs_matching(level="ERROR") == [entries[3]]
+        for line in entries[1:3]:
+            assert line.level is line.thread is None
+            assert line.message == line.raw
+        assert entries[0].at <= entries[-1].at
+        assert server.wait_for_log(r"^Done \(", timeout=0) == entries[-1]
+        with pytest.raises(TimeoutError) as failure:
+            server.wait_for_log("missing event", timeout=0.01)
+        assert "missing event" in str(failure.value)
+        assert lines[1] in str(failure.value)
+        assert lines[-1] in str(failure.value)
+    finally:
+        server.stop(force=True)
+
+
+def test_wait_for_new_log_and_clear_on_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_server_script: Path
+) -> None:
+    config = make_config(tmp_path, monkeypatch, fake_server_script)
+    server = Server(config).provision()
+    with server:
+        server.command("say fixture message")
+        line = server.wait_for_log("fixture message", timeout=5)
+        assert line.level == "INFO"
+        assert line.message == "fixture message"
+
+    with server:
+        assert all("fixture message" not in entry.raw for entry in server.logs_matching())
+
+
+def test_log_queries_share_the_raw_log_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = tmp_path / "burst.py"
+    script.write_text(
+        "for i in range(4001): print(i)\nprint('[Server thread/INFO]: Done (0.25s)!')\n",
+        encoding="utf-8",
+    )
+    server = Server(make_config(tmp_path, monkeypatch, script)).provision()
+    server.start()
+    try:
+        entries = server.logs_matching()
+        assert len(entries) == 4000
+        assert entries[0].raw == "2"
+        assert [line.raw for line in entries] == list(server.logs)
+        assert server.wait_for_log(r"^\d+$", timeout=0) == entries[0]
+    finally:
+        server.stop(force=True)
+
+
 def test_stop_is_idempotent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_server_script: Path
 ) -> None:

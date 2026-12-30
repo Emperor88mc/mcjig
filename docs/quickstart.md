@@ -130,7 +130,7 @@ def test_world_is_loaded(mc_server):
 
 def test_console_commands_work(mc_server):
     mc_server.command("say running the suite")
-    assert any("running the suite" in line for line in mc_server.log_tail())
+    mc_server.wait_for_log(r"running the suite", timeout=5)
 ```
 
 ```bash
@@ -138,6 +138,28 @@ pytest --mcjig-version 1.21.11 --mcjig-accept-eula
 ```
 
 Options: `--mcjig-provider`, `--mcjig-memory`, `--mcjig-root`.
+
+### Check server output
+
+The `mc_server` fixture and a standalone `Server` expose the same log helpers:
+
+```python
+ready = mc_server.wait_for_log(r"Done \(", timeout=5)
+errors = mc_server.logs_matching(level="ERROR")
+assert not mc_server.has_warning("Can't keep up")
+```
+
+`wait_for_log` searches the current boot's last 4,000 messages in arrival order,
+then waits for new output. It returns the first matching `LogLine`. Use a unique
+marker if several tests send similar commands to the session-scoped server.
+The default timeout is 30 seconds. On timeout, `TimeoutError` includes the pattern
+and the last 40 raw lines.
+
+`logs_matching()` returns a snapshot. Each line has `raw`, `message`, `thread`,
+`level` and a monotonic arrival time `at` in seconds. A line with an unfamiliar
+prefix keeps its full text in `message` with `thread` and `level` set to `None`.
+`has_warning` looks for literal text in WARN messages. For raw strings, use
+`mc_server.logs` or `mc_server.log_tail()` as before.
 
 ## 5. Put it in CI
 

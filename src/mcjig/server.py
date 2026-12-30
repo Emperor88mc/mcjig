@@ -38,6 +38,9 @@ DONE_RE = re.compile(r"Done \((?P<seconds>[0-9.]+)s\)!")
 EULA_RE = re.compile(r"(?i)you need to agree to the eula")
 BIND_FAILURE_RE = re.compile(r"failed to bind to port|address already in use", re.IGNORECASE)
 JAVA_MAJOR_RE = re.compile(r'version "(?P<v>[0-9]+)(?:\.(?P<rest>[0-9._]+))?"')
+LOG_RE = re.compile(
+    r"^(?:\[\d{2}:\d{2}:\d{2}\] )?\[([^\]]+)/(TRACE|DEBUG|INFO|WARN|ERROR|FATAL)\]: ?(.*)$"
+)
 logger = logging.getLogger(__name__)
 
 DEFAULT_PROPERTIES: dict[str, str] = {
@@ -101,6 +104,26 @@ def java_major(java: str) -> int:
     return major
 
 
+@dataclass(frozen=True)
+class LogLine:
+    """A console line timestamped when the server reader received it."""
+
+    raw: str
+    level: str | None
+    thread: str | None
+    message: str
+    at: float
+
+    @classmethod
+    def parse(cls, raw: str) -> LogLine:
+        at = time.monotonic()
+        match = LOG_RE.match(raw)
+        if not match:
+            return cls(raw, None, None, raw, at)
+        thread, level, message = match.groups()
+        return cls(raw, level, thread, message, at)
+
+
 @dataclass
 class ServerConfig:
     """Everything that shapes one server instance."""
@@ -145,6 +168,8 @@ class Server:
         self.port = config.port or free_port()
         self.rcon_port = config.rcon_port or free_port()
         self.logs: deque[str] = deque(maxlen=4000)
+        self._lines: deque[LogLine] = deque(maxlen=self.logs.maxlen)
+        self._log_changed = threading.Condition()
         self._proc: subprocess.Popen[str] | None = None
         self._ready = threading.Event()
         self._exited = threading.Event()
@@ -346,7 +371,9 @@ class Server:
         return False
 
     def _start_once(self, cmd: list[str]) -> None:
-        self.logs.clear()
+        with self._log_changed:
+            self.logs.clear()
+            self._lines.clear()
         self._ready.clear()
         self._exited.clear()
 
@@ -385,7 +412,11 @@ class Server:
         assert self._proc is not None and self._proc.stdout is not None
         for line in self._proc.stdout:
             line = line.rstrip("\n")
-            self.logs.append(line)
+            entry = LogLine.parse(line)
+            with self._log_changed:
+                self.logs.append(line)
+                self._lines.append(entry)
+                self._log_changed.notify_all()
             if EULA_RE.search(line):
                 self._exited.set()
             m = DONE_RE.search(line)
@@ -476,4 +507,44 @@ class Server:
         return f"127.0.0.1:{self.port}"
 
     def log_tail(self, n: int = 40) -> list[str]:
-        return list(self.logs)[-n:]
+        with self._log_changed:
+            return list(self.logs)[-n:]
+
+    def logs_matching(self, *, level: str | None = None) -> list[LogLine]:
+        """Snapshot the current boot's retained lines in arrival order."""
+        with self._log_changed:
+            return [line for line in self._lines if level is None or level == line.level]
+
+    def has_warning(self, text: str) -> bool:
+        """Look for a literal substring in WARN messages only."""
+        return any(text in line.message for line in self.logs_matching(level="WARN"))
+
+    def wait_for_log(self, pattern: str, *, timeout: float = 30.0) -> LogLine:
+        """Search retained and incoming messages for a regex, returning the first match."""
+        regex = re.compile(pattern)
+        deadline = time.monotonic() + timeout
+        last = None
+        while True:
+            # Use identity: consecutive identical messages can have the same timestamp.
+            # Snapshot only new entries and run caller-supplied regexes outside the lock.
+            with self._log_changed:
+                pending = []
+                for line in reversed(self._lines):
+                    if line is last:
+                        break
+                    pending.append(line)
+                if pending:
+                    last = pending[0]
+            for line in reversed(pending):
+                if regex.search(line.message):
+                    return line
+
+            with self._log_changed:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                if not self._lines or self._lines[-1] is last:
+                    self._log_changed.wait(remaining)
+
+        tail = "\n".join(self.log_tail())
+        raise TimeoutError(f"no log message matched {pattern!r} within {timeout:g}s\n{tail}")

@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format follows
 - **Ownership marker.** `provision` writes `.mcjig-created` into the root before it
   copies anything, so a run that fails part way can be retried in the same directory
   instead of being locked out of one mcjig created.
+- **Structured server logs.** Use `wait_for_log`, `logs_matching` and `has_warning`
+  on `Server` or the `mc_server` fixture. Raw console lines remain available (#11).
 
 ### Changed
 - **A `--root` created by an older mcjig carries no marker and is treated as
