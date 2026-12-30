@@ -5,7 +5,7 @@ Five minutes from nothing to a plugin test against a real server.
 ## 1. Check your machine
 
 ```bash
-pip install "git+https://github.com/emperor88mc/mcjig@v0.1.3"
+python -m pip install "https://github.com/Emperor88mc/mcjig/archive/3d8f1c34ee6e40765844da82f19984f2a47ecd74.zip"
 mcjig doctor
 ```
 
@@ -36,7 +36,7 @@ Nothing downloaded yet. `resolve` is free and safe to run in CI to prove a build
 ## 3. Boot one
 
 ```bash
-mcjig run --accept-eula -- echo "server is up at $MCJIG_HOST:$MCJIG_PORT"
+mcjig run --version 1.21.11 --accept-eula -- python -c "import os; print('server is up at', os.environ['MCJIG_ADDRESS'])"
 ```
 
 ```console
@@ -58,13 +58,13 @@ mcjig never sets it on its own, and it never guesses.
 ```bash
 mcjig run --accept-eula \
   --plugin build/libs/MyPlugin-1.0.0.jar \
-  -- echo "plugin is installed"
+  -- python -c "print('server ready for plugin tests')"
 ```
 
 ```console
 mcjig: staged 1 file(s) into /home/you/repo/.mcjig/server/plugins: MyPlugin-1.0.0.jar
 mcjig: paper 1.21.11 ready in 12.1s on 127.0.0.1:52170
-plugin is installed
+server ready for plugin tests
 mcjig: server stopped
 ```
 
@@ -124,34 +124,45 @@ In your test code, read `MCJIG_RCON_PORT` and speak RCON — or connect to
 
 ```python
 # tests/test_server.py
-def test_world_is_loaded(mc_server):
-    assert "world" in mc_server.command("list").lower() or True  # your assertion here
-
-
-def test_console_commands_work(mc_server):
-    mc_server.command("say running the suite")
-    assert any("running the suite" in line for line in mc_server.log_tail())
+def test_server_accepts_commands(mc_server):
+    assert "players online" in mc_server.command("list").lower()
 ```
 
 ```bash
-pytest --mcjig-version 1.21.11 --mcjig-accept-eula
+python -m pip install pytest
+python -m pytest tests/test_server.py --mcjig-version 1.21.11 --mcjig-accept-eula
 ```
 
-Options: `--mcjig-provider`, `--mcjig-memory`, `--mcjig-root`.
+This smoke test checks the server console. To test a plugin, add
+`--mcjig-plugin path/to/plugin.jar` and assert the response to a command your plugin registers.
 
 ## 5. Put it in CI
 
-```yaml
-- uses: actions/setup-java@v4
-  with:
-    distribution: temurin
-    java-version: '21'
-- run: pip install "git+https://github.com/emperor88mc/mcjig@v0.1.3" pytest
-- run: mcjig run --accept-eula -- pytest -q
-```
+Save the following as `.github/workflows/server.yml` alongside the test above. Use the EULA
+flag only if you accept the [Minecraft EULA](https://aka.ms/MinecraftEULA).
+The pytest fixture starts and stops the server, so run pytest directly.
 
-See [.github/workflows/ci.yml](../.github/workflows/ci.yml) for the full version,
-including the cache step that makes repeat runs fast.
+```yaml
+name: Server smoke test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: python -m pip install "https://github.com/Emperor88mc/mcjig/archive/3d8f1c34ee6e40765844da82f19984f2a47ecd74.zip" pytest
+      - run: python -m pytest tests/test_server.py --mcjig-version 1.21.11 --mcjig-accept-eula
+```
 
 ## Troubleshooting
 

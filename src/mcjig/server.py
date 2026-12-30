@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import __version__
-from .cache import Cache
+from .cache import Cache, _digest_file
 from .errors import (
     MARKER,
     DirectoryNotOwned,
@@ -142,8 +142,10 @@ class ServerConfig:
 class Server:
     def __init__(self, config: ServerConfig) -> None:
         self.config = config
-        self.port = config.port or free_port()
-        self.rcon_port = config.rcon_port or free_port()
+        # Explicit server.properties values also govern the client and the CI report.
+        self.port = int(config.properties.get("server-port") or config.port or free_port())
+        self.rcon_port = int(config.properties.get("rcon.port") or config.rcon_port or free_port())
+        self.rcon_password = config.properties.get("rcon.password", config.rcon_password)
         self.logs: deque[str] = deque(maxlen=4000)
         self._proc: subprocess.Popen[str] | None = None
         self._ready = threading.Event()
@@ -180,9 +182,15 @@ class Server:
                 sha256=artifact.sha256,
                 sha1=artifact.sha1,
             )
-        if self.jar.exists() and self.jar.stat().st_size == source.stat().st_size:
-            pass  # already provisioned; keep it, it is content-addressed upstream
-        else:
+        # The cached source is verified, but a previous run may have staged
+        # a different build of exactly the same size in this working directory.
+        expected = artifact.sha256 or artifact.sha1
+        if (
+            not self.jar.exists()
+            or self.jar.stat().st_size != source.stat().st_size
+            or not expected
+            or _digest_file(self.jar, "sha256" if artifact.sha256 else "sha1") != expected.lower()
+        ):
             shutil.copyfile(source, self.jar)
 
         if self.config.accept_eula:
@@ -217,7 +225,7 @@ class Server:
             {
                 "server-port": str(self.port),
                 "rcon.port": str(self.rcon_port),
-                "rcon.password": self.config.rcon_password,
+                "rcon.password": self.rcon_password,
             }
         )
         props.update(self.config.properties)
@@ -423,7 +431,7 @@ class Server:
         while time.monotonic() < deadline:
             try:
                 return RconClient(
-                    "127.0.0.1", self.rcon_port, self.config.rcon_password, timeout=10.0
+                    "127.0.0.1", self.rcon_port, self.rcon_password, timeout=10.0
                 ).connect()
             except RconError as exc:
                 last = exc

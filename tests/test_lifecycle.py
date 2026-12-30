@@ -301,3 +301,15 @@ def test_second_provision_on_marked_root_succeeds(
     Server(config).provision()
     Server(config).provision()
     assert (config.root / MARKER).exists()
+
+
+def test_reprovision_replaces_same_size_jar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = make_config(tmp_path, monkeypatch, tmp_path / "unused.py")
+    server = Server(config).provision()
+    jar = tmp_path / "replacement.jar"
+    jar.write_bytes(b"x" * server.jar.stat().st_size)
+    config.build = LocalProvider(jar).resolve()
+    server.provision()
+    assert server.jar.read_bytes() == jar.read_bytes()
