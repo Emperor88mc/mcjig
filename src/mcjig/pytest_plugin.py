@@ -77,6 +77,7 @@ def _config(request: pytest.FixtureRequest) -> ServerConfig:
 
 @pytest.fixture(scope="session")
 def mc_server(request: pytest.FixtureRequest) -> Server:
+    """A running Server with command(), wait_for_log(), logs_matching() and has_warning()."""
     server = Server(_config(request))
     server.provision()
     server.start()
