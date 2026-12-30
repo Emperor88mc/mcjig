@@ -26,9 +26,11 @@ Because `eula=true` is your legal attestation, not the tool's. See
 [Concepts §4](concepts.md#4-the-eula-is-not-ours-to-accept).
 
 **Can I run several servers in parallel?**
-Yes. Each `Server` picks free game and RCON ports. If another process binds one
-before the server starts, mcjig logs a warning and retries with fresh automatic
-ports. The default limit is three startup attempts, configurable through
+Yes. Each `Server` reserves a distinct game and RCON port pair for this
+process. `free_port()` still closes its probe socket before returning, so
+another process can take the number before the child binds. mcjig rechecks
+the ports, logs a warning, and retries with a fresh automatic pair. The
+default limit is three startup attempts, configurable through
 `ServerConfig.bind_attempts`. Explicit ports stay fixed. If startup still
 fails, the error lists the port pairs that were tried.
 

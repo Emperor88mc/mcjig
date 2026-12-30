@@ -21,6 +21,10 @@ All notable changes to this project are documented here. The format follows
   `--mcjig-adopt` under pytest.
 
 ### Fixed
+- **Automatic game and RCON ports are allocated as a reserved pair.** Two
+  servers in one process no longer receive the same port, and a port stolen
+  after selection is replaced before or after the child reports a bind
+  failure.
 - **A staged server JAR is reused only when its digest matches the requested
   build.** Two builds can share a byte count, so size alone could keep the
   wrong jar in a reused `--root`.
